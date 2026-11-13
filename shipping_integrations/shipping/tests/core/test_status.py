@@ -79,6 +79,7 @@ class TestLabelTransitions(unittest.TestCase):
 		(LabelStatus.UNKNOWN, LabelStatus.LABELLED),
 		(LabelStatus.UNKNOWN, LabelStatus.REQUESTED),
 		(LabelStatus.UNKNOWN, LabelStatus.FAILED),
+		(LabelStatus.UNKNOWN, LabelStatus.NOT_REQUESTED),
 		(LabelStatus.FAILED, LabelStatus.REQUESTED),
 		(LabelStatus.LABELLED, LabelStatus.VOIDED),
 	}

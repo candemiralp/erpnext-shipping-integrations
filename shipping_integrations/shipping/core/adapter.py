@@ -29,6 +29,7 @@ class Capabilities:
 
 class CarrierAdapter(Protocol):
 	code: str  # "postnl", "external", later "dhl"
+	title: str | None  # display name (Shipment.carrier); None → code
 	capabilities: Capabilities
 
 	@classmethod
@@ -76,10 +77,15 @@ class BaseAdapter:
 	adapters extend it with `super().validate(...)`."""
 
 	code: ClassVar[str]
+	title: ClassVar[str | None] = None  # display name; `display_name()` falls back to the code
 	capabilities: ClassVar[Capabilities]
 
 	def __init__(self, http: Any):
 		self.http = http
+
+	@classmethod
+	def display_name(cls) -> str:
+		return cls.title or cls.code
 
 	def __repr__(self) -> str:
 		return f"<{type(self).__name__} code={self.code!r}>"

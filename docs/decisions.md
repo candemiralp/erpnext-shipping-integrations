@@ -390,3 +390,84 @@ permissions (deferred in ADR-002) open.
 **Consequences.** Story 05 calls `build_request` again before the label call and catches both error
 types. Story 12 sets `si_is_return`/`si_return_against`. Addresses the parser rejects are fixed by
 users through **Check for shipping**.
+
+---
+
+## ADR-007: Label workflow and the External carrier (story 05, 2026-11-13)
+
+**Context.** Story 05 turns a submitted Shipment into labels without ever paying twice or losing a
+label. ADR-002 deferred some Shipment fields to this story, and the story leaves details open:
+how "temporary" and "at most hourly" are stored, and what happens to errors it doesn't name.
+
+**Decision.**
+- **One new transition: `UNKNOWN → NOT_REQUESTED`.** It covers "the carrier has no such shipment"
+  and **Mark as not created**. External and manual registration go `NOT_REQUESTED/FAILED →
+  REQUESTED → LABELLED` in one transaction, so `NOT_REQUESTED → LABELLED` and `FAILED → LABELLED`
+  stay forbidden. Staying in UNKNOWN while resolving only updates the other fields.
+- **Three Shipment fields** (read-only, no_copy):
+  - `si_label_error`: the plain-language reason for FAILED/UNKNOWN.
+  - `si_label_requested_at`: drives "REQUESTED for more than 10 min" (not `modified`, which other
+    writes change).
+  - `si_label_next_attempt_at` (hidden, indexed): when the sweep next acts. It is set for a temporary
+    FAILED (attempt × 10 min, until 5 attempts) and for an UNKNOWN that can still be resolved
+    (10 min after the ambiguous call, then hourly). It is empty when nothing automatic is left, so
+    the sweep leaves the record alone and a manual-resolution comment and notification happen once.
+    Frappe compares a NULL datetime as the lowest date, so the sweep's due filters also require
+    "is set".
+- **Outcomes beyond the story's list.**
+  - `CarrierServerError` (other 5xx, an unparseable 2xx, and story 06's "N labels for M parcels")
+    and any unexpected exception *during or after* `create_labels` → **UNKNOWN**. Each can hide a
+    created label.
+  - `CarrierNotFoundError` → FAILED (configuration).
+  - Every failure of the `reserve_tracking_numbers` step → temporary FAILED: no label can exist yet,
+    and at worst a barcode is wasted.
+  - Unexpected errors before any carrier call → FAILED, with the traceback in Shipping Log.
+- **Persisting** happens in a savepoint. If storing fails (DB, file), the savepoint is rolled back,
+  the Shipping Log rows of the call are kept, and the state is UNKNOWN: `find_by_reference` or the
+  reserved numbers recover the labels. A label file is only attached when the parcel has none yet.
+  Labels go through Frappe's File, which parses PDFs to reject JavaScript; a PDF it can't parse
+  leads to UNKNOWN too.
+- **Shipment core fields when LABELLED** (completes ADR-002):
+  - `carrier` = the adapter's new optional `title` (`BaseAdapter.display_name()`, falling back to
+    `code`).
+  - `carrier_service` = the account's product-map code for (direction, customer country, service),
+    else the service level.
+  - `awb_number` and `tracking_url` come from the first parcel. The tracking URL is the label's,
+    else `adapter.tracking_url` with the receiver's postcode.
+  - `shipment_id` = `carrier_shipment_id`.
+  - `status` = **Booked** (story 08 decides what a void sets).
+  - `shipment_amount` is not written: `LabelResult` has no price.
+- **Resolving.**
+  - The row lock is never held during a carrier call: lock, check, commit, call, then lock and check
+    again.
+  - "Not found" while parcels with labels exist (a partial result) goes to manual resolution, never
+    to NOT_REQUESTED.
+  - Re-running with reserved numbers is allowed up to 5 attempts, then it goes to manual.
+  - **Mark as not created** is refused while parcels with labels exist.
+  - Labelling jobs and resolving jobs share the job id `si_label::<Shipment>`, so they never overlap
+    in the queue.
+- **Requests** are refused (a message, nothing changes) while shipping is disabled, before submit,
+  without a Carrier Account, and outside NOT_REQUESTED/FAILED. The sweep does nothing while
+  shipping is disabled.
+- **External labels.**
+  - Exactly one tracking number per Shipment parcel (rows × count), and one PDF each or none.
+    Nothing is guessed.
+  - The parcels keep the given `carrier_code`; `Shipment.carrier` is that carrier's title when it is
+    registered.
+  - Registering the same numbers again is a no-op. A number that belongs to another Shipment is
+    refused.
+  - Registration runs in the caller's transaction (no commit).
+- **`create_shipment_from_delivery_note`** locks the Delivery Note row. Account and service default
+  from Shipping Settings while **Enabled** is on. `pickup_date` is today, and
+  `description_of_content` is the unique item names. Without parcels it uses one parcel with the
+  items' total weight, which must be in kg; otherwise it refuses. Inserting and submitting check the
+  caller's permissions.
+- **Notifications** are desk Notification Logs (type Alert) for enabled users with **Notify Role**.
+  For auth failures they are tied to `log_once`, so there is one per account per 6 h.
+- **Manager-only actions** check the role explicitly. `frappe.only_for` lets everyone through while
+  tests run, so the check couldn't be tested.
+
+**Consequences.** Reserved numbers create Shipping Parcels with a tracking number before a label
+exists: the poller (09) must skip parcels without a label. Story 11 replaces `services/events.emit`.
+Story 08 adds the VOIDED path and must refuse `request_labels` on VOIDED (it already is). A carrier
+adapter that sets `title` shows that name on the Shipment.

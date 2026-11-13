@@ -25,8 +25,44 @@ these hooks, never from strings stored in the database.
 | `shipping_carriers` | register carrier adapters | story 02 |
 | `shipping_event_handlers` | subscribe to shipping events (outbox) | story 11 |
 
-Both are empty in this app for now. The `shipping_event_handlers` shape is documented in
-story 11.
+This app registers one carrier itself, `external` (labels made elsewhere; see below).
+`shipping_event_handlers` is empty for now; its shape is documented in story 11.
+
+#### Label API (for other apps)
+
+`shipping_integrations.shipping.services.labels` is the stable entry point. Nothing else in the
+workflow is public.
+
+```python
+from shipping_integrations.shipping.services import labels
+
+name = labels.create_shipment_from_delivery_note(
+    "MAT-DN-2026-00012",
+    account=None,        # default: Shipping Settings → Default Account (while Enabled)
+    service=None,        # default: Shipping Settings → Default Service Level, else STANDARD
+    parcels=[{"weight": 1.2, "count": 1, "length": 30, "width": 20, "height": 10}],  # kg / cm
+    submit=True,
+)
+labels.request_labels(name)    # queues the label job; safe to call repeatedly
+
+labels.register_external_label(
+    name,
+    carrier_code="postnl",       # the carrier that made the label (used for tracking, if registered)
+    tracking_numbers=["3SABCD0123456"],   # one per parcel, in parcel order
+    label_pdfs=[pdf_bytes],      # optional, one per tracking number
+    tracking_url=None,
+)
+```
+
+- `create_shipment_from_delivery_note` uses ERPNext's `make_shipment` mapper. It is idempotent:
+  while a non-cancelled Shipment links the Delivery Note, it returns that Shipment. Without
+  `parcels` it uses one parcel with the Delivery Note's item weight (which must be in kg).
+- `request_labels` never creates a second label. In a state that doesn't allow a request, it shows
+  a message and changes nothing. The result shows up on the Shipment (label status, parcels) and,
+  from story 11, as events.
+- `register_external_label` needs a submitted Shipment whose label status is NOT_REQUESTED or
+  FAILED, and exactly one tracking number per parcel. It runs in the caller's transaction.
+  Registering the same numbers again does nothing.
 
 #### Registering a carrier adapter
 
@@ -122,6 +158,38 @@ ERPNext must already be on the bench.
   never guessed. Use the **Check for shipping** button on the Address (Shipping roles; it needs write
   access to the address): it shows the split, lets you correct it, and saves it on the address. A
   saved split wins over Address Line 1. Changing Address Line 1 afterwards clears it.
+- **Labels** (Shipping User and Manager, master switch **Enabled** on).
+  - On a submitted Shipment, **Create label** queues the label job. In the list view, select
+    Shipments and use **Actions → Create labels**; the message lists the ones that were skipped and
+    why.
+  - Every parcel of a Shipment goes in **one** carrier call. A carrier that takes one parcel per
+    shipment refuses multi-parcel Shipments at submit; nothing is split silently.
+  - Label status:
+    - **NOT_REQUESTED**: no label yet. Create label is offered.
+    - **REQUESTED**: the job is running.
+    - **LABELLED**: one Shipping Parcel per box, with its tracking number and a private label PDF.
+      The Shipment shows the carrier, service, first tracking number and tracking URL, and its
+      status is Booked.
+    - **FAILED**: the reason is in **Label Problem** and in the comments.
+      - A data problem: fix the Shipment or address, then Create label again.
+      - Rejected credentials: a Shipping Manager fixes the Carrier Account (the notify role is
+        alerted).
+      - A **temporary** problem: retried automatically, after attempt × 10 minutes, up to 5 attempts.
+    - **UNKNOWN**: the carrier may or may not have made the label (timeout, gateway error, the job
+      stopped). Nothing is sent again blindly. The app checks with the carrier: by our reference
+      where the carrier supports that, or by re-sending the same reserved tracking numbers. **Resolve**
+      runs the check now; otherwise it runs 10 minutes later, then hourly. When the carrier can't
+      be asked, the Shipment says so ("check the carrier portal for reference …"), the notify role
+      is alerted, and a **Shipping Manager** chooses **Label → Mark as not created** (then Create
+      label again) or **Label → Enter tracking manually**.
+  - A scheduled sweep runs every 10 minutes (only while Enabled is on). It retries temporary
+    failures, turns Shipments stuck in REQUESTED for more than 10 minutes into UNKNOWN, and
+    resolves UNKNOWN ones.
+- **External carrier.** For labels made elsewhere (e.g. by a marketplace). A Carrier Account with
+  carrier **External** can be selected on a Shipment, but it never creates labels: Create label
+  fails with a clear message. Register the tracking numbers through `register_external_label`. The
+  parcels keep the real carrier's code, so tracking (story 09) can use that carrier when it is
+  installed; otherwise they aren't tracked.
 - **Shipping Parcel** (read-only). One record per physical box, created by the label workflow:
   tracking number, label, status. Nobody creates or edits parcels by hand.
 
