@@ -177,6 +177,10 @@ shipping_event_handlers = {}
 # Scheduled Tasks
 # ---------------
 
+scheduler_events = {
+	"daily": ["shipping_integrations.shipping.services.log.delete_old_logs"],
+}
+
 # scheduler_events = {
 # 	"all": [
 # 		"shipping_integrations.tasks.all"

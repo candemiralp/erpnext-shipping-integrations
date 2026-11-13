@@ -1,0 +1,229 @@
+{
+ "actions": [],
+ "autoname": "field:account_name",
+ "creation": "2026-11-13 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "account_name",
+  "carrier",
+  "enabled",
+  "column_break_account",
+  "environment",
+  "company",
+  "allow_multiple",
+  "credentials_section",
+  "client_id",
+  "client_secret",
+  "column_break_credentials",
+  "api_key",
+  "webhook_secret",
+  "contract_section",
+  "customer_code",
+  "customer_number",
+  "column_break_contract",
+  "account_number",
+  "labels_section",
+  "sender_address",
+  "return_address",
+  "column_break_labels",
+  "label_format",
+  "rate_limit_per_minute",
+  "tracking_enabled",
+  "products_section",
+  "products"
+ ],
+ "fields": [
+  {
+   "description": "e.g. \"PostNL Magnatlas\"",
+   "fieldname": "account_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Account Name",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "description": "Carriers registered by installed apps",
+   "fieldname": "carrier",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Carrier",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Enabled"
+  },
+  {
+   "fieldname": "column_break_account",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Sandbox",
+   "fieldname": "environment",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Environment",
+   "options": "Sandbox\nProduction",
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "description": "Allow more than one enabled Production account for this carrier and company",
+   "fieldname": "allow_multiple",
+   "fieldtype": "Check",
+   "label": "Allow Multiple Production Accounts"
+  },
+  {
+   "fieldname": "credentials_section",
+   "fieldtype": "Section Break",
+   "label": "Credentials"
+  },
+  {
+   "description": "Meaning depends on the carrier (e.g. API user)",
+   "fieldname": "client_id",
+   "fieldtype": "Data",
+   "label": "Client ID"
+  },
+  {
+   "fieldname": "client_secret",
+   "fieldtype": "Password",
+   "label": "Client Secret"
+  },
+  {
+   "fieldname": "column_break_credentials",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "api_key",
+   "fieldtype": "Password",
+   "label": "API Key"
+  },
+  {
+   "fieldname": "webhook_secret",
+   "fieldtype": "Password",
+   "label": "Webhook Secret"
+  },
+  {
+   "fieldname": "contract_section",
+   "fieldtype": "Section Break",
+   "label": "Contract"
+  },
+  {
+   "fieldname": "customer_code",
+   "fieldtype": "Data",
+   "label": "Customer Code"
+  },
+  {
+   "fieldname": "customer_number",
+   "fieldtype": "Data",
+   "label": "Customer Number"
+  },
+  {
+   "fieldname": "column_break_contract",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "account_number",
+   "fieldtype": "Data",
+   "label": "Account Number"
+  },
+  {
+   "fieldname": "labels_section",
+   "fieldtype": "Section Break",
+   "label": "Labels and Addresses"
+  },
+  {
+   "description": "An address of the company",
+   "fieldname": "sender_address",
+   "fieldtype": "Link",
+   "label": "Sender Address",
+   "options": "Address"
+  },
+  {
+   "description": "Defaults to the sender address",
+   "fieldname": "return_address",
+   "fieldtype": "Link",
+   "label": "Return Address",
+   "options": "Address"
+  },
+  {
+   "fieldname": "column_break_labels",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "PDF_A6_PORTRAIT",
+   "fieldname": "label_format",
+   "fieldtype": "Select",
+   "label": "Label Format",
+   "options": "PDF_A6_PORTRAIT",
+   "reqd": 1
+  },
+  {
+   "default": "60",
+   "description": "Calls to the carrier per minute for this account",
+   "fieldname": "rate_limit_per_minute",
+   "fieldtype": "Int",
+   "label": "Rate Limit per Minute",
+   "non_negative": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "tracking_enabled",
+   "fieldtype": "Check",
+   "label": "Tracking Enabled"
+  },
+  {
+   "fieldname": "products_section",
+   "fieldtype": "Section Break",
+   "label": "Products"
+  },
+  {
+   "fieldname": "products",
+   "fieldtype": "Table",
+   "label": "Products",
+   "options": "Carrier Product Map"
+  }
+ ],
+ "links": [],
+ "modified": "2026-11-13 22:20:17.184693",
+ "modified_by": "Administrator",
+ "module": "Shipping",
+ "name": "Carrier Account",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Shipping Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "account_name",
+ "track_changes": 1
+}

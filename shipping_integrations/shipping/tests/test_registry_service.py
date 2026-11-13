@@ -1,23 +1,9 @@
-from unittest.mock import patch
-
-import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from shipping_integrations.shipping.core.errors import CapabilityError
 from shipping_integrations.shipping.services import registry
 from shipping_integrations.shipping.tests.core.test_contract import FakeAdapter
-
-FAKE_PATH = "shipping_integrations.shipping.tests.core.test_contract.FakeAdapter"
-
-
-def carrier_hooks(value):
-	"""Patch the `shipping_carriers` hook as frappe.get_hooks returns it: {code: [path, ...]}."""
-	real = frappe.get_hooks
-
-	def fake(hook=None, *args, **kwargs):
-		return value if hook == "shipping_carriers" else real(hook, *args, **kwargs)
-
-	return patch("frappe.get_hooks", side_effect=fake)
+from shipping_integrations.shipping.tests.utils import FAKE_PATH, carrier_hooks
 
 
 class TestRegistryService(FrappeTestCase):

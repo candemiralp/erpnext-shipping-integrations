@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 SHIPPING = Path(__file__).resolve().parents[2]
-PURE_PACKAGES = ("core", "carriers")
+PURE_PACKAGES = ("core", "carriers", "http")
 FORBIDDEN = ("frappe", "erpnext")
 
 

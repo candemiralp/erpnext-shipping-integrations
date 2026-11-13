@@ -178,3 +178,11 @@ class TestContractCatchesBrokenAdapters(unittest.TestCase):
 
 	def test_raw_code_dropped(self):
 		self.assert_contract_fails(DropsRawCode, "test_contract_fetch_tracking_maps_statuses")
+
+
+class TestBaseAdapterDefaults(unittest.TestCase):
+	def test_no_auth_generic_errors_and_no_op_ping(self):
+		account = factories.make_account()
+		self.assertIsNone(FakeAdapter.make_auth(account, cache=None, session=None))
+		self.assertEqual(FakeAdapter.parse_error(object()), [])
+		self.assertIsNone(FakeAdapter(FakeHttp({})).ping(account))
