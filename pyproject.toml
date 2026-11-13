@@ -1,9 +1,9 @@
 [project]
 name = "shipping_integrations"
 authors = [
-    { name = "Can Demiralp", email = "opensource@candemiralp.com"}
+    { name = "Magnatlas", email = "opensource@candemiralp.com" }
 ]
-description = "Integrates with major EU scarriers"
+description = "Integrates with major EU carriers"
 requires-python = ">=3.10"
 readme = "README.md"
 dynamic = ["version"]
@@ -28,29 +28,15 @@ line-length = 110
 target-version = "py310"
 
 [tool.ruff.lint]
-select = [
-    "F",
-    "E",
-    "W",
-    "I",
-    "UP",
-    "B",
-    "RUF",
-]
+select = ["E", "F", "I", "UP", "B", "SIM"]
 ignore = [
     "B017", # assertRaises(Exception) - should be more specific
-    "B018", # useless expression, not assigned to anything
-    "B023", # function doesn't bind loop variable - will have last iteration's value
-    "B904", # raise inside except without from
-    "E101", # indentation contains mixed spaces and tabs
+    "E101", # indentation contains mixed spaces and tabs (frappe uses tabs)
     "E402", # module level import not at top of file
-    "E501", # line too long
     "E741", # ambiguous variable name
-    "F401", # "unused" imports
     "F403", # can't detect undefined names from * import
     "F405", # can't detect undefined names from * import
     "F722", # syntax error in forward type annotation
-    "W191", # indentation contains tabs
 ]
 typing-modules = ["frappe.types.DF"]
 

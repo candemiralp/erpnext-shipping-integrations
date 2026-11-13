@@ -1,0 +1,217 @@
+# Decisions (ADR log)
+
+Newest last. Each entry: context, decision, consequences. Do not rewrite an accepted ADR.
+To change a decision, add a new ADR that supersedes it.
+
+---
+
+## ADR-001: App boundary, module and extension points (story 01, 2026-11-13)
+
+**Context.** The app must be usable by consumer apps (bol, Shopify, Zalando, …), but it
+must not know about them.
+
+**Decision.**
+- `required_apps = ["erpnext"]` and nothing else. No imports from, and no mentions of,
+  marketplace or e-commerce apps.
+- One Frappe module, **Shipping** (`shipping_integrations/shipping/`). Its layers are
+  `core/` (pure), `carriers/` (pure adapters), `services/` (frappe-aware), `doctype/`
+  and `tests/`.
+- Other apps extend this one only through two hooks: `shipping_carriers` (story 02) and
+  `shipping_event_handlers` (story 11). Code to run is resolved only from hooks, never
+  from strings stored in the database.
+- Roles: **Shipping User** and **Shipping Manager**, both with desk access. They are
+  created by `install.ensure_roles()` from `after_install` and `after_migrate`. Their
+  permissions are added by the stories that add DocTypes.
+- Custom fields on core DocTypes live in `setup/custom_fields.py`, use the `si_` prefix,
+  and are applied with `create_custom_fields(CUSTOM_FIELDS, update=True)` from
+  `after_install` and `after_migrate`.
+
+**Consequences.** `bench migrate` re-applies roles and custom fields, so a deleted role or
+field comes back. Install functions raise on failure. Nothing is swallowed.
+
+---
+
+## ADR-002: ERPNext core Shipment: investigation and field ownership (story 01, 2026-11-13)
+
+Inspected on the bench: ERPNext **15.125.0** (`erpnext/stock/doctype/shipment/`,
+`shipment_parcel/`, `shipment_delivery_note/`, `shipment_parcel_template/`, and
+`delivery_note.make_shipment`).
+
+### 1. Fields
+
+Shipment is submittable, named `SHIPMENT-.#####`, with `track_changes` on.
+
+**Pickup (from)**
+
+| Field | Type | Options / notes |
+|---|---|---|
+| `pickup_from_type` | Select | `Company` / `Customer` / `Supplier`, default `Company` |
+| `pickup_company` / `pickup_customer` / `pickup_supplier` | Link | shown for the matching type; `validate` clears the other two |
+| `pickup` | Data (hidden, read-only) | the party name, set by `validate` |
+| `pickup_address_name` | Link Address | **reqd**; must be linked to the party (Dynamic Link) |
+| `pickup_address` | Small Text (read-only) | address display |
+| `pickup_contact_name` | Link Contact | mandatory unless the type is Company; must be linked to the party |
+| `pickup_contact_person` | Link User | mandatory if the type is Company |
+| `pickup_contact_email` | Data (hidden, read-only) | |
+| `pickup_contact` | Small Text (read-only) | contact display (HTML `<br>` separated) |
+
+**Delivery (to)**: the mirror set, with `delivery_to_type` (default `Customer`),
+`delivery_company/customer/supplier` and `delivery_to` (hidden).
+`delivery_address_name` (Link Address, **reqd**), `delivery_address`,
+`delivery_contact_name` (mandatory unless Company), `delivery_contact_email`, `delivery_contact`.
+There is no `delivery_contact_person`.
+
+**Parcels.** `shipment_parcel` is a Table of **Shipment Parcel**:
+
+| Field | Type | Notes |
+|---|---|---|
+| `length`, `width`, `height` | Float | cm; optional; `validate`: ≥ 0 |
+| `weight` | Float | kg, **reqd**; `validate`: > 0 |
+| `count` | Int | **reqd**, default 1; `validate`: ≥ 1 |
+
+`parcel_template` (Link **Shipment Parcel Template**: length/width/height/weight all reqd)
+and the `add_template` button add a row from a template (client side only).
+`total_weight` (Float, read-only, "kg") = Σ weight × count, computed in `validate`.
+
+**Delivery Notes.** `shipment_delivery_note` is a Table of **Shipment Delivery Note**:
+`delivery_note` (Link, **reqd**) and `grand_total` (Currency, read-only, set from the DN's
+`base_grand_total` in `validate`).
+
+**Shipment details**
+
+| Field | Type | Notes |
+|---|---|---|
+| `value_of_goods` | Currency | **reqd**; `validate` replaces it with Σ DN `grand_total` when there are DN rows |
+| `pickup_date` | Date | **reqd**, `allow_on_submit`; not in the past (checked when new or changed) |
+| `pickup_from` / `pickup_to` | Time | **reqd**, `allow_on_submit`, default 09:00 / 17:00; to > from |
+| `description_of_content` | Small Text | **reqd** |
+| `shipment_type` | Select | `Goods` / `Documents`, default Goods |
+| `pickup_type` | Select | `Pickup` / `Self delivery`, default Pickup |
+| `pallets` | Select | `No` / `Yes`, default No |
+| `incoterm` | Link Incoterm | |
+
+### 2. "Shipment Information" fields
+
+| Field | Type | Flags |
+|---|---|---|
+| `service_provider` | **Data** (free text, not a Select) | no_copy |
+| `shipment_id` | Data | no_copy |
+| `shipment_amount` | Currency | no_copy |
+| `status` | Select `Draft / Submitted / Booked / Cancelled / Completed` | read_only, no_copy. Controller sets Draft (validate), Submitted (on_submit), Cancelled (on_cancel). Nothing in core sets Booked or Completed; the list view shows Booked as green. |
+| `carrier` | Data | no_copy |
+| `carrier_service` | Data | no_copy |
+| `awb_number` | Data | no_copy |
+| `tracking_url` | Small Text | read_only, **hidden**, no_copy |
+| `tracking_status` | Select `"" / In Progress / Delivered / Returned / Lost` | **allow_on_submit**, no_copy |
+| `tracking_status_info` | Data | read_only, no_copy |
+
+**Decision: what this app writes on Shipment**
+
+| Field | Written? | Value |
+|---|---|---|
+| `carrier` | **yes** | carrier display name from the adapter |
+| `carrier_service` | **yes** | the carrier product/service used |
+| `awb_number` | **yes** | tracking number of the **first** parcel |
+| `tracking_url` | **yes** | tracking URL of the first parcel |
+| `tracking_status` | **no** | see below |
+| `tracking_status_info` | **no** | follows `tracking_status` |
+| `service_provider` | **no** | see below |
+| `shipment_id`, `shipment_amount`, `status` = Booked | deferred | decided in story 05 (label workflow) |
+
+- **`tracking_status` is not written.** Its options cannot express our `ParcelStatus`
+  without losing meaning:
+  - `CREATED` and `PRE_ANNOUNCED` (not yet with the carrier) have no option; blank and
+    "In Progress" both mislead.
+  - `EXCEPTION` is not "Lost", and `CANCELLED` has no option at all.
+  - "Lost" has no `ParcelStatus` counterpart; carriers report exceptions, not losses.
+  - One Shipment can have several parcels in different states, so one value would be an
+    aggregate that hides the difference.
+
+  The canonical status lives on **Shipping Parcel** (story 04).
+- **`service_provider` is not written.** In core it is free Data, not a fixed Select.
+  By convention (erpnext_shipping) it names an aggregator (LetMeShip, Packlink, SendCloud).
+  We talk to carriers directly. Our link to the contract is `si_carrier_account`
+  (story 04), and `carrier` already holds the carrier name.
+
+### 3. Submit, cancel, amend
+
+- `validate`:
+  - weight > 0, count ≥ 1, dimensions ≥ 0
+  - pickup_to > pickup_from; pickup_date not before today (when new or changed)
+  - the party for each side is set; address/contact are linked to that party (when new
+    or changed)
+  - every DN row is submitted and, for a Customer delivery, belongs to `delivery_customer`
+  - no DN is listed twice, and no DN is in another **submitted** Shipment (row locks with
+    `FOR UPDATE` on submit)
+  - it also recomputes `value_of_goods` and `total_weight`, and sets status Draft
+- `on_submit`: at least one parcel row, `value_of_goods > 0`, status → Submitted.
+- `before_update_after_submit`: re-validates the pickup time window.
+- `allow_on_submit` fields: **only** `pickup_date`, `pickup_from`, `pickup_to`, `tracking_status`.
+  So `carrier`, `carrier_service`, `awb_number` and `tracking_url` cannot be changed by
+  saving a submitted Shipment. This app writes them with `db_set` from services (story 05).
+  That bypasses the update-after-submit check and does not re-run `validate`. It runs
+  `before_change`/`on_change` but creates **no Version** entry, so label history is kept
+  on Shipping Parcel and in comments, not in the Shipment's change log. Shipping Parcel is
+  separate partly for this reason.
+- **Cancel**: allowed for Stock Manager and System Manager (on_cancel → status Cancelled).
+- **Amend**: `amended_from` exists, but **no role has the `amend` permission**, so Amend
+  is not offered by default. Whether we add it (Custom DocPerm) is decided in story 04/08.
+- Permissions: only Stock Manager and System Manager (full, except amend). The Shipping
+  roles have **no** Shipment permissions yet; story 04 adds them.
+
+### 4. `make_shipment` from Delivery Note
+
+- Method: `erpnext.stock.doctype.delivery_note.delivery_note.make_shipment(source_name, target_doc=None)`
+  (whitelisted). Used by the Delivery Note "Create → Shipment" button through
+  `frappe.model.open_mapped_doc`. The button shows when the DN is submitted and the user
+  can create Shipments.
+- Condition: DN `docstatus = 1` and `is_return = 0`.
+- Field map:
+
+  | Delivery Note | Shipment |
+  |---|---|
+  | `company` | `pickup_company` |
+  | `company_address` | `pickup_address_name` |
+  | `company_address_display` | `pickup_address` |
+  | `customer` | `delivery_customer` |
+  | `contact_person` | `delivery_contact_name` |
+  | `contact_email` | `delivery_contact_email` |
+  | `grand_total` | `value_of_goods` (replaced in `validate` by Σ `base_grand_total`) |
+
+- Postprocess:
+  - appends a `shipment_delivery_note` row (`delivery_note`, `grand_total = base_grand_total`)
+  - pickup contact = the **session user**: `pickup_contact_person`, `pickup_contact_email`,
+    and a `pickup_contact` display of name, email and phone/mobile
+  - delivery contact = `contact_person` or the customer's default contact, with a display
+    (email, phone/mobile) and the email if it is missing
+  - delivery address = `shipping_address_name` / `shipping_address`, else
+    `customer_address` / `address_display`
+- **Not filled:** parcels, `pickup_date`, `description_of_content`. Defaults apply for
+  `pickup_from_type` (Company), `delivery_to_type` (Customer), times and types.
+  Passing `target_doc` maps another DN into an existing Shipment and adds a row.
+
+### 5. Existing extensions
+
+Checked on `dev.localhost` and `test.localhost`:
+- No **Custom Field**, **Property Setter** or **Client Script** for Shipment,
+  Shipment Parcel or Shipment Delivery Note.
+- The installed apps are frappe, erpnext and shipping_integrations. Their hooks have no
+  `doc_events` or overrides for Shipment.
+- `erpnext_shipping` is not installed. See ADR-003.
+
+---
+
+## ADR-003: Incompatible with erpnext_shipping (story 01, 2026-11-13)
+
+**Context.** `erpnext_shipping` (LetMeShip/Packlink/SendCloud) uses the same core Shipment
+fields: `service_provider`, `shipment_id`, `carrier`, `carrier_service`, `awb_number`,
+`tracking_url`, `tracking_status` and status Booked. Two apps writing those fields would
+corrupt each other's data.
+
+**Decision.** `install.check_conflicting_apps()` raises `frappe.throw` if `erpnext_shipping`
+is installed on the site. It runs from `before_install`, so installing this app fails
+before anything is written. It also runs from `after_migrate`, so installing
+erpnext_shipping later makes the next migrate fail with the same message.
+
+**Consequences.** To use this app, uninstall erpnext_shipping first. Once our data is in
+the shared fields, there is no supported way to run both apps on one site.

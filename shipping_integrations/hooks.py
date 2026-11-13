@@ -1,14 +1,14 @@
 app_name = "shipping_integrations"
 app_title = "Shipping Integrations"
-app_publisher = "Can Demiralp"
-app_description = "Integrates with major EU scarriers"
+app_publisher = "Magnatlas"
+app_description = "Integrates with major EU carriers"
 app_email = "opensource@candemiralp.com"
 app_license = "mit"
 
 # Apps
 # ------------------
 
-# required_apps = []
+required_apps = ["erpnext"]
 
 # Each item in the list will be shown as an app in the apps page
 # add_to_apps_screen = [
@@ -82,8 +82,16 @@ app_license = "mit"
 # Installation
 # ------------
 
-# before_install = "shipping_integrations.install.before_install"
-# after_install = "shipping_integrations.install.after_install"
+before_install = "shipping_integrations.install.before_install"
+after_install = "shipping_integrations.install.after_install"
+after_migrate = "shipping_integrations.install.after_migrate"
+
+# Shipping extension points
+# -------------------------
+# Code to run is resolved only from these hooks, never from strings stored in the
+# database. Shapes are defined in story 02 (carriers) and story 11 (event handlers).
+shipping_carriers = {}
+shipping_event_handlers = {}
 
 # Uninstallation
 # ------------
@@ -263,4 +271,3 @@ app_license = "mit"
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
-
