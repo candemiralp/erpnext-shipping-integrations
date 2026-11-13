@@ -25,8 +25,38 @@ these hooks, never from strings stored in the database.
 | `shipping_carriers` | register carrier adapters | story 02 |
 | `shipping_event_handlers` | subscribe to shipping events (outbox) | story 11 |
 
-Both are empty in this app for now. Their exact shape is documented when the stories that
-use them land.
+Both are empty in this app for now. The `shipping_event_handlers` shape is documented in
+story 11.
+
+#### Registering a carrier adapter
+
+```python
+# hooks.py of the app that ships the adapter
+shipping_carriers = {"dhl": "my_app.carriers.dhl.adapter.DHLAdapter"}
+```
+
+- The class subclasses `shipping_integrations.shipping.core.adapter.BaseAdapter`, sets
+  `code` (equal to the key) and `capabilities` (a `Capabilities`), and takes its HTTP client
+  in `__init__(self, http)`. It implements `available_services` and only the methods its
+  capabilities allow; the others raise `CapabilityError` from `BaseAdapter`.
+- Adapters are pure: no frappe imports, no database. They receive an `AccountConfig`
+  (credentials masked in its `repr`) and return the domain objects in
+  `shipping/core/model.py`.
+- A wrong `code`, missing `capabilities`, a class that isn't a `BaseAdapter`, or one code
+  registered by two apps raises `ImportError` when the registry loads.
+- Every adapter passes the contract suite:
+
+  ```python
+  from shipping_integrations.shipping.core.testing.contract import AdapterContractTests
+
+  class TestDHLContract(AdapterContractTests, unittest.TestCase):
+      def make_adapter(self): ...   # adapter with a fake HTTP client returning fixtures
+      def make_account(self): ...   # AccountConfig with real-looking credentials
+      def make_request(self): ...   # a valid ShipmentRequest (factories in core/testing)
+      def tracking_numbers(self): ...  # when tracking_pull is on
+  ```
+
+  See `shipping/tests/core/test_contract.py` for a complete example.
 
 ### Installation
 

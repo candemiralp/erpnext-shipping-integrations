@@ -64,7 +64,10 @@ def installed_apps_with(*extra):
 
 class TestConflictGuard(FrappeTestCase):
 	def test_erpnext_shipping_installed_throws(self):
-		with installed_apps_with("erpnext_shipping"), self.assertRaisesRegex(frappe.ValidationError, "erpnext_shipping"):
+		with (
+			installed_apps_with("erpnext_shipping"),
+			self.assertRaisesRegex(frappe.ValidationError, "erpnext_shipping"),
+		):
 			install.check_conflicting_apps()
 
 	def test_without_erpnext_shipping_passes(self):

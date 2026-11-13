@@ -89,7 +89,11 @@ after_migrate = "shipping_integrations.install.after_migrate"
 # Shipping extension points
 # -------------------------
 # Code to run is resolved only from these hooks, never from strings stored in the
-# database. Shapes are defined in story 02 (carriers) and story 11 (event handlers).
+# database. The event-handler shape is defined in story 11.
+#
+# shipping_carriers = {"<code>": "dotted.path.to.AdapterClass"}
+# The class subclasses shipping.core.adapter.BaseAdapter and its `code` equals the key.
+# A code may be registered by one app only; a broken registration fails loudly.
 shipping_carriers = {}
 shipping_event_handlers = {}
 
