@@ -215,3 +215,53 @@ erpnext_shipping later makes the next migrate fail with the same message.
 
 **Consequences.** To use this app, uninstall erpnext_shipping first. Once our data is in
 the shared fields, there is no supported way to run both apps on one site.
+
+---
+
+## ADR-004: Domain model, status machine and adapter contract (story 02, 2026-11-13)
+
+**Context.** Every later story (labels, tracking, returns, DHL in phase 2) speaks the
+vocabulary defined in `shipping/core/`. The story leaves a few details open; these are the
+choices made.
+
+**Decision.**
+- **Enums** are `str, Enum` with value == name (they back Select fields from story 04).
+  `Environment` (`Sandbox`, `Production`, matching the Carrier Account Select of story 03) is
+  added for `AccountConfig.environment`.
+- **Dataclasses validate themselves.** `__post_init__` raises `ShippingValidationError` with
+  *every* violation of that object (not only the first). `Address.country` is stripped and
+  upper-cased (ERPNext stores country codes lower case). `ShipmentRequest` turns `parcels`
+  into a tuple and `options` into a frozenset; it requires parcel indexes `1..n`, an insured
+  value > 0 when INSURED is requested, and zero or one reserved tracking number per parcel.
+  A naive `TrackingEvent.occurred_at` raises `ValueError`: that is an adapter bug, not user data.
+- **`AccountConfig`** holds `credentials` (secrets: client_id, client_secret, api_key,
+  webhook_secret, …) apart from `customer_codes` (contract identifiers, shown in `repr`).
+  Both are read-only mappings. `repr` shows credential keys only, every value as `***`.
+  `product_map` is keyed by `(Direction, country, ServiceLevel)`.
+- **`apply_event(current, event, *, last_event_at=None)`.** "Older" needs a reference time, so
+  the parcel's newest applied event time is passed in (story 09). Rules: older or same status
+  → `None`; final statuses are locked except `DELIVERED → RETURNED_TO_SENDER`; from any
+  non-final status `EXCEPTION`, `RETURNED_TO_SENDER` and `CANCELLED` apply; after `EXCEPTION`
+  any newer status applies (recovery may go back, e.g. to `IN_TRANSIT`); otherwise only
+  progress forward applies.
+- **`aggregate`** ranks `RETURNED_TO_SENDER` after `DELIVERED`, so a shipment shows
+  `RETURNED_TO_SENDER` only when every active parcel is returned. An empty list raises
+  `ValueError` (a Shipment without parcels has no status).
+- **`BaseAdapter.validate`** holds the generic checks from `Capabilities` (direction,
+  multi-parcel, label format, reserved numbers, route and services from
+  `available_services`). Adapters extend it with `super().validate(...)`. An empty
+  `available_services` means "route not served".
+- **`tracking_url` returns `str | None`**, default `None`: not every carrier (e.g. `external`)
+  has a public tracking page, and there is no capability flag for it.
+- **Registry.** Core `load_adapters` / `get_adapter(adapters, code)` stay pure; the services
+  wrapper `services/registry.get_adapter(code)` feeds them `frappe.get_hooks` and
+  `frappe.get_attr`. Frappe merges dict hooks into `{code: [paths]}`; one code registered with
+  two different paths raises `ImportError` instead of letting the last app silently win.
+- **Contract suite** `core/testing/contract.AdapterContractTests` is a plain mixin, not a
+  `TestCase`: Frappe's runner loads every `TestCase` imported into a test module. An adapter
+  that doesn't override `create_labels` (e.g. `external`) must raise `CapabilityError`
+  there. The purity test also covers `shipping/carriers/`.
+
+**Consequences.** Story 09 must pass `last_event_at`. Stories 04/05 catch
+`ShippingValidationError` from dataclass construction and merge its violations. A new
+adapter proves itself by passing the contract suite with its own fixtures.
