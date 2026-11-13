@@ -1,0 +1,11 @@
+{
+	"type": "https://tools.ietf.org/html/rfc9457#section-3.1",
+	"title": "Authorization Error",
+	"status": 400,
+	"errors": {
+		"Sender": [
+			"The user is not authorized for this operation based on the provided customerCode or customerNumber."
+		]
+	},
+	"traceId": "0f8fad5b-d9cb-469f-a165-70867728950e"
+}

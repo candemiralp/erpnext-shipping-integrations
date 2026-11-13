@@ -96,6 +96,7 @@ after_migrate = "shipping_integrations.install.after_migrate"
 # A code may be registered by one app only; a broken registration fails loudly.
 shipping_carriers = {
 	"external": "shipping_integrations.shipping.carriers.external.adapter.ExternalAdapter",
+	"postnl": "shipping_integrations.shipping.carriers.postnl.adapter.PostNLAdapter",
 }
 shipping_event_handlers = {}
 
