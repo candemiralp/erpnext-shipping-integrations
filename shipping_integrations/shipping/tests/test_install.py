@@ -62,6 +62,23 @@ def installed_apps_with(*extra):
 	return patch("frappe.get_installed_apps", side_effect=fake)
 
 
+class TestEnsurePermissions(FrappeTestCase):
+	def test_twice_adds_each_shipment_rule_once(self):
+		install.ensure_permissions()
+		install.ensure_permissions()
+
+		for role in install.SHIPMENT_PERMISSIONS:
+			with self.subTest(role=role):
+				self.assertEqual(frappe.db.count("Custom DocPerm", {"parent": "Shipment", "role": role}), 1)
+		self.assertTrue(frappe.db.exists("Custom DocPerm", {"parent": "Shipment", "role": "Stock Manager"}))
+
+	def test_an_administrators_change_is_kept(self):
+		rule = {"parent": "Shipment", "role": "Shipping User"}
+		frappe.db.set_value("Custom DocPerm", rule, "submit", 0)
+		install.ensure_permissions()
+		self.assertEqual(frappe.db.get_value("Custom DocPerm", rule, "submit"), 0)
+
+
 class TestConflictGuard(FrappeTestCase):
 	def test_erpnext_shipping_installed_throws(self):
 		with (
