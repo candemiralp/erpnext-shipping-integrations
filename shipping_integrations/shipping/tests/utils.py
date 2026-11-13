@@ -116,3 +116,78 @@ def set_settings(**values) -> None:
 	settings = frappe.get_single("Shipping Settings")
 	settings.update(values)
 	settings.save(ignore_permissions=True)
+
+
+CUSTOMER = "_Test Shipping Customer"
+
+
+def ensure_customer(name: str = CUSTOMER) -> str:
+	if not frappe.db.exists("Customer", name):
+		frappe.get_doc({"doctype": "Customer", "customer_name": name, "customer_type": "Company"}).insert(
+			ignore_permissions=True
+		)
+	return name
+
+
+def customer_address(title: str, line1: str, pincode: str, city: str, country: str, **fields) -> str:
+	"""A Shipping address of the test customer; re-created with these values on every call."""
+	company_address()  # makes sure the default Address Template exists
+	if name := frappe.db.get_value("Address", {"address_title": title}):
+		frappe.delete_doc("Address", name, force=True, ignore_permissions=True)
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "Address",
+				"address_title": title,
+				"address_type": "Shipping",
+				"address_line1": line1,
+				"pincode": pincode,
+				"city": city,
+				"country": country,
+				"links": [{"link_doctype": "Customer", "link_name": ensure_customer()}],
+				**fields,
+			}
+		)
+		.insert(ignore_permissions=True)
+		.name
+	)
+
+
+def customer_contact(first_name: str = "Jan", last_name: str = "Jansen", **fields) -> str:
+	if name := frappe.db.get_value("Contact", {"first_name": first_name, "last_name": last_name}):
+		frappe.delete_doc("Contact", name, force=True, ignore_permissions=True)
+	return (
+		frappe.get_doc(
+			{
+				"doctype": "Contact",
+				"first_name": first_name,
+				"last_name": last_name,
+				"links": [{"link_doctype": "Customer", "link_name": ensure_customer()}],
+				**fields,
+			}
+		)
+		.insert(ignore_permissions=True)
+		.name
+	)
+
+
+def make_shipment(*, insert: bool = True, parcels=None, **overrides):
+	"""A Shipment from the test company to the test customer. Not inserted: named "_Test Shipment"."""
+	values = {
+		"doctype": "Shipment",
+		"pickup_from_type": "Company",
+		"pickup_company": COMPANY,
+		"pickup_address_name": company_address(),
+		"pickup_contact_person": "Administrator",
+		"delivery_to_type": "Customer",
+		"delivery_customer": ensure_customer(),
+		"value_of_goods": 100,
+		"description_of_content": "Books",
+		"pickup_date": frappe.utils.today(),
+		"shipment_parcel": [{"weight": 1.5, "count": 1}] if parcels is None else parcels,
+	}
+	doc = frappe.get_doc({**values, **overrides})
+	if insert:
+		return doc.insert(ignore_permissions=True)
+	doc.name = "_Test Shipment"
+	return doc

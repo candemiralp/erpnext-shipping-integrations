@@ -218,6 +218,11 @@
    "role": "Shipping Manager",
    "share": 1,
    "write": 1
+  },
+  {
+   "read": 0,
+   "role": "Shipping User",
+   "select": 1
   }
  ],
  "row_format": "Dynamic",

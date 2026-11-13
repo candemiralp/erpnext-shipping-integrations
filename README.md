@@ -105,6 +105,26 @@ ERPNext must already be on the bench.
   replaced with `<binary N bytes>`, and bodies are cut at 64 KB. Rows older than **Log
   Retention (Days)** (default 90) are deleted daily.
 
+- **Shipment** (Shipping User and Manager). A collapsible **Shipping Integrations** section adds
+  the Carrier Account, Service Level and Options (a JSON list, e.g. `["SIGNATURE"]`), plus read-only
+  label status, parcel status and the carrier reference. On a new Shipment (also from Delivery Note →
+  Create → Shipment) the account and service level default from Shipping Settings while **Enabled** is on.
+  - Saving a draft with a Carrier Account checks everything a label needs and shows every problem in
+    one orange message. The draft is saved anyway.
+  - **Submit** runs the same check and refuses while any problem is left. It sets the carrier reference
+    to the Shipment name. The check never calls the carrier.
+  - Each parcel row counts `count` boxes. Weight (kg) is required.
+  - Only NL, BE and DE addresses are accepted for now.
+  - Shipping Users can submit but not cancel; Shipping Managers can cancel. To use a Shipment, users
+    also need read access to Delivery Note, Address, Contact and Customer (e.g. Stock User).
+- **Addresses.** Street, house number and addition come from Address Line 1, e.g. `Kerkstraat 12-3`,
+  `Rue Royale 12 bus 3`, `Platz der 17. Juni 2`. Text that can't be split with certainty is refused,
+  never guessed. Use the **Check for shipping** button on the Address (Shipping roles; it needs write
+  access to the address): it shows the split, lets you correct it, and saves it on the address. A
+  saved split wins over Address Line 1. Changing Address Line 1 afterwards clears it.
+- **Shipping Parcel** (read-only). One record per physical box, created by the label workflow:
+  tracking number, label, status. Nobody creates or edits parcels by hand.
+
 ### Development
 
 In the Docker dev environment, run everything through `make` from the environment folder:

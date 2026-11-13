@@ -1,0 +1,275 @@
+{
+ "actions": [],
+ "autoname": "SP-.#####",
+ "creation": "2026-11-13 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "shipment",
+  "parcel_index",
+  "weight_kg",
+  "is_return",
+  "column_break_parcel",
+  "length_cm",
+  "width_cm",
+  "height_cm",
+  "carrier_section",
+  "carrier",
+  "tracking_number",
+  "tracking_key",
+  "partner_tracking_number",
+  "column_break_carrier",
+  "tracking_url",
+  "carrier_label_id",
+  "label_file",
+  "voided",
+  "status_section",
+  "status",
+  "status_detail",
+  "column_break_status",
+  "last_event_at",
+  "delivered_at",
+  "next_poll_at",
+  "poll_attempts",
+  "print_section",
+  "printed_at",
+  "print_count",
+  "column_break_print",
+  "return_code",
+  "return_expires_on"
+ ],
+ "fields": [
+  {
+   "fieldname": "shipment",
+   "fieldtype": "Link",
+   "label": "Shipment",
+   "options": "Shipment",
+   "reqd": 1,
+   "search_index": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "parcel_index",
+   "fieldtype": "Int",
+   "label": "Parcel Index",
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "weight_kg",
+   "fieldtype": "Float",
+   "label": "Weight (kg)",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "is_return",
+   "fieldtype": "Check",
+   "label": "Is Return",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_parcel",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "length_cm",
+   "fieldtype": "Float",
+   "label": "Length (cm)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "width_cm",
+   "fieldtype": "Float",
+   "label": "Width (cm)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "height_cm",
+   "fieldtype": "Float",
+   "label": "Height (cm)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "carrier_section",
+   "fieldtype": "Section Break",
+   "label": "Carrier"
+  },
+  {
+   "fieldname": "carrier",
+   "fieldtype": "Data",
+   "label": "Carrier",
+   "description": "Adapter code (postnl, external, …)",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "tracking_number",
+   "fieldtype": "Data",
+   "label": "Tracking Number",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "tracking_key",
+   "fieldtype": "Data",
+   "label": "Tracking Key",
+   "unique": 1,
+   "no_copy": 1,
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "partner_tracking_number",
+   "fieldtype": "Data",
+   "label": "Partner Tracking Number",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_carrier",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "tracking_url",
+   "fieldtype": "Data",
+   "label": "Tracking URL",
+   "options": "URL",
+   "read_only": 1
+  },
+  {
+   "fieldname": "carrier_label_id",
+   "fieldtype": "Data",
+   "label": "Carrier Label ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "label_file",
+   "fieldtype": "Attach",
+   "label": "Label File",
+   "read_only": 1
+  },
+  {
+   "fieldname": "voided",
+   "fieldtype": "Check",
+   "label": "Voided",
+   "read_only": 1
+  },
+  {
+   "fieldname": "status_section",
+   "fieldtype": "Section Break",
+   "label": "Status"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "CREATED\nPRE_ANNOUNCED\nHANDED_OVER\nIN_TRANSIT\nOUT_FOR_DELIVERY\nAVAILABLE_FOR_PICKUP\nDELIVERED\nEXCEPTION\nRETURNED_TO_SENDER\nCANCELLED",
+   "default": "CREATED",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status_detail",
+   "fieldtype": "Small Text",
+   "label": "Status Detail",
+   "description": "Last raw description from the carrier",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "last_event_at",
+   "fieldtype": "Datetime",
+   "label": "Last Event At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "delivered_at",
+   "fieldtype": "Datetime",
+   "label": "Delivered At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "next_poll_at",
+   "fieldtype": "Datetime",
+   "label": "Next Poll At",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "poll_attempts",
+   "fieldtype": "Int",
+   "label": "Poll Attempts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "print_section",
+   "fieldtype": "Section Break",
+   "label": "Printing and Returns"
+  },
+  {
+   "fieldname": "printed_at",
+   "fieldtype": "Datetime",
+   "label": "Printed At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "print_count",
+   "fieldtype": "Int",
+   "label": "Print Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_print",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "return_code",
+   "fieldtype": "Data",
+   "label": "Return Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "return_expires_on",
+   "fieldtype": "Date",
+   "label": "Return Expires On",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-11-13 12:00:00",
+ "modified_by": "Administrator",
+ "module": "Shipping",
+ "name": "Shipping Parcel",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "print": 1,
+   "report": 1,
+   "role": "Shipping User"
+  },
+  {
+   "read": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "role": "Shipping Manager"
+  }
+ ],
+ "row_format": "Dynamic",
+ "search_fields": "shipment,tracking_number",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

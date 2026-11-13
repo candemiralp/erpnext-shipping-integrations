@@ -331,3 +331,62 @@ build their auth in `make_auth` and their error parsing in `parse_error`. Tests 
 `shipping/tests/fakes.py` (scripted session, OAuth test adapter) and `tests/utils.py`
 (company, address, accounts). The test site skips the setup wizard, so the fixtures create
 the default Address Template and the "Transit" Warehouse Type themselves.
+
+---
+
+## ADR-006: Shipment extension, Shipping Parcel, address parsing and validation (story 04, 2026-11-13)
+
+**Context.** A Shipment must hold everything a label needs and be checked before any carrier
+call. The story leaves the parser's edge cases, how problems are combined, and the Shipment
+permissions (deferred in ADR-002) open.
+
+**Decision.**
+- **Parser (`core/address.split_street`).** Commas and whitespace collapse to one space. The
+  house number is the last number token that only a valid addition follows (a lazy street, an
+  anchored addition), so `Straat van de 5e Mei 4`, `Platz der 17. Juni 2` and `Plein 1944 12` parse.
+  Additions: 1–3 letters, attached or after a space (`12a`, `12 A`, `12 bis`, `12 hs`, `12 III`), or
+  `-`/`/` plus up to 4 characters, kept with the separator (`12-3` → `-3`, so a DE range `1-3`
+  keeps its meaning). BE also takes `bus`/`boîte`/`boite`/`bte` + box → `bus 3`. Additions keep
+  the user's case. `Hauptstr.5` (no space after the dot) is accepted.
+- **Never guess.** Everything else raises `ShippingValidationError`: no number, a number first,
+  unknown trailing text (`12 achter`), `12A-3`, more than 5 digits, a street without letters, and a
+  street that itself ends in a short (1–3 digit) number or a number with a letter addition
+  (`Kerkstraat 12 3`, `Kerkstraat 12 a 3`). Strictly, the "last number token" rule would give street
+  `Kerkstraat 12` there, which is almost certainly wrong. Years (`Plein 1944 12`) are still fine.
+- **Postcodes.** Matched after strip, upper case and whitespace collapse: NL `1234AB`, BE 4 digits,
+  DE 5 digits. A `B-`/`D-` prefix is invalid, not stripped.
+- **`to_domain_address(address, contact, *, country_code, role)`.** The service resolves the
+  country code (core is pure) and the contact `{name, company, email, phone}`. The `si_` fields win
+  once `si_street` or `si_house_number` is filled; then both are required and the number must be
+  digits only. Every problem is prefixed `"<Role> address <name>: "`.
+- **Combining problems.** `build_request` collects every problem. If any is a capability problem
+  (country, route, option, multi-parcel), it raises `CapabilityError`, else `ShippingValidationError`.
+  Both carry the full list in `details["violations"]`. `adapter.validate` runs only once our own
+  checks pass, since it needs a valid `ShipmentRequest`; its violations are prefixed with the Shipment.
+- **No HTTP during validation.** `build_request` instantiates the adapter with `http=None`.
+- **Sides.** Sender = the account's `sender_address`, named after the account's company. Receiver =
+  the delivery address. Name = contact full name, else the party. Company = the party when it differs.
+  Email = contact → `delivery_contact_email` → address. Phone = contact mobile/phone → address. Returns
+  (`si_is_return`) swap the sides, and the company side uses the account's `return_address` (which
+  defaults to the sender address). INSURED takes `value_of_goods` as the insured value.
+- **Hooks.** `Shipment.validate` checks drafts only and shows an orange warning, so incomplete
+  drafts can be saved. `before_submit` is the hard check (`frappe.throw`, one list), then sets
+  `si_reference = name`. Neither runs without `si_carrier_account`.
+- **Defaults.** A new Shipment form gets `si_carrier_account` and `si_service_level` from Shipping
+  Settings through `get_defaults`, only while **Enabled** is on.
+- **Stale splits.** Address `validate`: when Address Line 1 or the country changes and the `si_`
+  fields don't, the `si_` fields are cleared, so an old split never wins. Any such change resets
+  `si_address_verified`; only **Check for shipping** sets it.
+- **Permissions.** `install.ensure_permissions()` sets up Custom DocPerm for Shipment and adds rules
+  only when missing, so admin changes survive migrate. Shipping User: read, write, create, submit,
+  print, email, report, share. Shipping Manager adds cancel, delete and export. Amend stays off
+  (story 08). Once Custom DocPerm exists for Shipment, it replaces the standard DocPerm for that
+  DocType (standard Frappe behaviour; the Stock/System Manager rules are copied first). Shipping User
+  gets `select` on Carrier Account so the Link works, without read. Shipping Parcel: read/print/report
+  for both roles (+ export for the manager), `in_create`, no write.
+- **Shipping Parcel.** `tracking_key` is `None` (not `""`) without a tracking number, so the unique
+  index allows many such parcels.
+
+**Consequences.** Story 05 calls `build_request` again before the label call and catches both error
+types. Story 12 sets `si_is_return`/`si_return_against`. Addresses the parser rejects are fixed by
+users through **Check for shipping**.
