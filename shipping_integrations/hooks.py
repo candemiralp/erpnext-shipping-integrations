@@ -44,7 +44,7 @@ required_apps = ["erpnext"]
 
 # include js in doctype views
 doctype_js = {"Shipment": "public/js/shipment.js", "Address": "public/js/address.js"}
-# doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
+doctype_list_js = {"Shipment": "public/js/shipment_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
@@ -94,7 +94,9 @@ after_migrate = "shipping_integrations.install.after_migrate"
 # shipping_carriers = {"<code>": "dotted.path.to.AdapterClass"}
 # The class subclasses shipping.core.adapter.BaseAdapter and its `code` equals the key.
 # A code may be registered by one app only; a broken registration fails loudly.
-shipping_carriers = {}
+shipping_carriers = {
+	"external": "shipping_integrations.shipping.carriers.external.adapter.ExternalAdapter",
+}
 shipping_event_handlers = {}
 
 # Uninstallation
@@ -180,6 +182,9 @@ doc_events = {
 # ---------------
 
 scheduler_events = {
+	"cron": {
+		"*/10 * * * *": ["shipping_integrations.shipping.services.labels.sweep"],
+	},
 	"daily": ["shipping_integrations.shipping.services.log.delete_old_logs"],
 }
 

@@ -1,5 +1,6 @@
 from frappe.tests.utils import FrappeTestCase
 
+from shipping_integrations.shipping.carriers.external.adapter import ExternalAdapter
 from shipping_integrations.shipping.core.errors import CapabilityError
 from shipping_integrations.shipping.services import registry
 from shipping_integrations.shipping.tests.core.test_contract import FakeAdapter
@@ -7,8 +8,8 @@ from shipping_integrations.shipping.tests.utils import FAKE_PATH, carrier_hooks
 
 
 class TestRegistryService(FrappeTestCase):
-	def test_this_app_registers_no_carriers_yet(self):
-		self.assertEqual(registry.get_adapters(), {})
+	def test_this_app_registers_only_the_external_carrier(self):
+		self.assertEqual(registry.get_adapters(), {"external": ExternalAdapter})
 
 	def test_loads_registered_adapter(self):
 		with carrier_hooks({"fake": [FAKE_PATH]}):

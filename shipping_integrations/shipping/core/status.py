@@ -29,7 +29,10 @@ _AGGREGATE_RANK = {status: rank for rank, status in enumerate((*PROGRESS, Parcel
 LABEL_TRANSITIONS: dict[LabelStatus, frozenset[LabelStatus]] = {
 	LabelStatus.NOT_REQUESTED: frozenset({LabelStatus.REQUESTED}),
 	LabelStatus.REQUESTED: frozenset({LabelStatus.LABELLED, LabelStatus.FAILED, LabelStatus.UNKNOWN}),
-	LabelStatus.UNKNOWN: frozenset({LabelStatus.LABELLED, LabelStatus.REQUESTED, LabelStatus.FAILED}),
+	# → NOT_REQUESTED: the carrier has no such shipment, or a manager says it wasn't created (story 05).
+	LabelStatus.UNKNOWN: frozenset(
+		{LabelStatus.LABELLED, LabelStatus.REQUESTED, LabelStatus.FAILED, LabelStatus.NOT_REQUESTED}
+	),
 	LabelStatus.FAILED: frozenset({LabelStatus.REQUESTED}),
 	LabelStatus.LABELLED: frozenset({LabelStatus.VOIDED}),
 	LabelStatus.VOIDED: frozenset(),
