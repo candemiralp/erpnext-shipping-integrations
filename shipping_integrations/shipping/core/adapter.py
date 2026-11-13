@@ -3,11 +3,14 @@ domain objects out. DHL (phase 2) must fit this contract without core changes.""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, ClassVar, Protocol
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 from .enums import Direction, LabelFormat, ServiceLevel
 from .errors import CapabilityError
 from .model import AccountConfig, LabelResult, ShipmentRequest, TrackingEvent
+
+if TYPE_CHECKING:
+	from ..http.auth import AuthStrategy, TokenCache
 
 
 @dataclass(frozen=True)
@@ -27,6 +30,16 @@ class Capabilities:
 class CarrierAdapter(Protocol):
 	code: str  # "postnl", "external", later "dhl"
 	capabilities: Capabilities
+
+	@classmethod
+	def make_auth(
+		cls, account: AccountConfig, *, cache: "TokenCache", session: Any
+	) -> "AuthStrategy | None": ...
+
+	@classmethod
+	def parse_error(cls, response: Any) -> list[str]: ...
+
+	def ping(self, account: AccountConfig) -> None: ...
 
 	def available_services(
 		self, account: AccountConfig, *, origin: str, destination: str, direction: Direction
@@ -70,6 +83,23 @@ class BaseAdapter:
 
 	def __repr__(self) -> str:
 		return f"<{type(self).__name__} code={self.code!r}>"
+
+	@classmethod
+	def make_auth(cls, account: AccountConfig, *, cache: "TokenCache", session: Any) -> "AuthStrategy | None":
+		"""The auth strategy for this carrier (`shipping/http/auth.py`); None when it needs none.
+
+		`cache` is the account's token cache slot, `session` the HTTP session for token calls.
+		"""
+		return None
+
+	@classmethod
+	def parse_error(cls, response: Any) -> list[str]:
+		"""Human-readable violations from a 400/422 response. Empty: the client uses a generic one."""
+		return []
+
+	def ping(self, account: AccountConfig) -> None:
+		"""One cheap authenticated read for **Test connection**. Optional: the default does
+		nothing, so the check is the authentication alone."""
 
 	def available_services(
 		self, account: AccountConfig, *, origin: str, destination: str, direction: Direction

@@ -265,3 +265,69 @@ choices made.
 **Consequences.** Story 09 must pass `last_event_at`. Stories 04/05 catch
 `ShippingValidationError` from dataclass construction and merge its violations. A new
 adapter proves itself by passing the contract suite with its own fixtures.
+
+---
+
+## ADR-005: Carrier Account, HTTP client, auth and Shipping Log (story 03, 2026-11-13)
+
+**Context.** Story 03 adds credential storage, one HTTP client for every adapter, pluggable
+auth and an integration log. The story leaves some details open, and one rule needed
+tightening so that a label is never paid for twice.
+
+**Decision.**
+- **Non-idempotent calls are never retried once they may have reached the carrier.** With
+  `idempotent=False`, a read timeout, **502, 504**, or a connection dropped after the request
+  was sent raise `CarrierTransientError(ambiguous=True)` without a retry. The story only names
+  the read timeout; a gateway error can hide a label the carrier did create. A 503, a connect
+  timeout, or a connection that was never established (urllib3 `NewConnectionError`) are
+  retried, because the request didn't reach the carrier.
+- **Retry budget.** At most 3 retries (4 attempts), with backoff 1/2/4 s plus up to 50% jitter.
+  This applies to 429 too, which is retried for every call because the carrier rejected it
+  unprocessed. `Retry-After` (seconds or an HTTP date) is honoured, capped at 60 s; without it
+  the backoff applies.
+- **Other statuses.** Other 4xx (405, 409, …) → `CarrierValidationError`, not retried (a 409
+  duplicate must never be retried). 3xx → `CarrierServerError`; redirects are not followed.
+  The 401 refresh-and-retry doesn't count against the retry budget.
+- **Pure `shipping/http/`.** `auth.py`, `client.py` and `redaction.py` import no frappe and are
+  covered by the purity test. `redact` lives in `http/redaction.py` because the client redacts
+  before calling `on_call`. `services/log.py` re-exports it.
+- **Redaction.** Keys are compared lower case without `-`/`_`. A key is redacted if it equals
+  `authorization`, `key` or `apikey`, or ends in `apikey`, `token`, `secret` or `password`.
+  So `X-Api-Key`, `accessToken` and `webhook_secret` are caught, and `tracking_key` is kept.
+  Bytes and base64 strings over 1 KB (labels inside JSON) become `<binary N bytes>`. Non-text
+  bodies are replaced the same way, and log text is cut at 64 KB. As a second line of defence,
+  the client and the log also replace the account's secret values (and this call's auth
+  header values) wherever they appear, e.g. echoed in an error body or a violation.
+- **Auth contract.** `BaseAdapter` gains `make_auth(account, *, cache, session) -> AuthStrategy |
+  None` (default `None`), `parse_error(response) -> list[str]` (default `[]`, so the client uses
+  a generic violation) and `ping(account)` (optional: by default a no-op, so Test connection
+  checks only authentication).
+- **Token cache.** Strategies get a cache *slot* already scoped to the account
+  (`get/set(value, ttl)/delete`), so the story's constructor signatures stay as written. The
+  key is `si_token::{account}::{sha256(client_id)[:16]}`. TTL = `expires_in − 30 s`; nothing is
+  cached when that is ≤ 0. OAuth2 authenticates the client with HTTP Basic (RFC 6749 §2.3.1);
+  story 06 verifies this against PostNL.
+- **`ApiKeyForJwt`** follows the DHL Parcel style: `{userId, key}` → `accessToken`,
+  `accessTokenExpiration`, `refreshToken`, `refreshTokenExpiration` (epoch seconds), with a
+  separate `refresh_url`. `invalidate()` drops only the access token, so the refresh token is
+  tried first; a rejected refresh falls back to the key. To be verified against DHL in phase 2.
+- **`on_call`** gets one `CallRecord` per `request()` (attempt count, last response). The rate
+  limiter runs before every attempt, because the carrier counts every request.
+- **Rate limiter.** `INCR` + `EXPIRE 120` in one pipeline on key `si_rate::{account}::{minute}`.
+  Any Redis error → `CarrierTransientError`. A refusal is reported like any failed call.
+- **Shipping Log rows join the caller's transaction.** A caller that rolls back after a
+  carrier failure (story 05) writes its row again after the rollback. **Test connection**
+  therefore returns `{ok, message}` instead of throwing, so the failure row isn't rolled back.
+  The form shows the translated message.
+- **Retention setting.** `log_retention_days` (default 90) on Shipping Settings. Like every
+  scheduled job (story 14), the daily cleanup does nothing while `enabled` is off.
+- **Carrier Account details.** `carrier` is a Select with no options in the JSON; the form
+  fills them from the registry, and `validate` checks the code is registered. New accounts
+  are disabled by default. `sender_address` is optional but, when set, must be linked to the
+  company. `rate_limit_per_minute` ≥ 1.
+
+**Consequences.** Story 05 must treat `ambiguous=True` as `UNKNOWN` for 502/504 too. Adapters
+build their auth in `make_auth` and their error parsing in `parse_error`. Tests reuse
+`shipping/tests/fakes.py` (scripted session, OAuth test adapter) and `tests/utils.py`
+(company, address, accounts). The test site skips the setup wizard, so the fixtures create
+the default Address Template and the "Transit" Warehouse Type themselves.

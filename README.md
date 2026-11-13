@@ -75,11 +75,35 @@ ERPNext must already be on the bench.
   - **Shipping Manager**: everything, including carrier accounts, settings, logs and the outbox.
 
   Both are created on install and re-created on every `bench migrate` if missing.
-  Permissions are added by the stories that add DocTypes.
+  Shipping Users have no access to carrier accounts, settings or logs.
 - **Custom fields** on ERPNext DocTypes use the `si_` prefix. They are defined in
   `shipping_integrations/setup/custom_fields.py` and applied on install and every migrate.
   Don't edit them in the Customize Form; the next migrate overwrites them.
 - **Decisions and carrier specs.** `docs/decisions.md` (ADR log) and `docs/carriers/`.
+- **Carrier Account** (Shipping Manager only). Create one per carrier contract, company
+  and environment:
+  - Pick the **Carrier** (only carriers registered by installed apps are offered) and the
+    **Environment** (Sandbox by default). New accounts are **disabled** until you enable them.
+  - Fill the credentials the carrier requires; the form marks them as required, and saving
+    fails with the full list of what's missing. Secrets are stored encrypted (Password fields).
+  - **Sender Address** must be an address of the company; **Return Address** defaults to it.
+  - **Products** map (direction, country, service level) to the carrier's product code.
+  - Only one enabled Production account per carrier and company, unless **Allow Multiple
+    Production Accounts** is set.
+  - **Rate Limit per Minute** (default 60) caps the calls this account makes, shared by all
+    workers. Over the limit a call fails with a rate-limit error and the job retries later.
+    If Redis is down, carrier calls fail instead of bypassing the limit.
+  - **Test connection** (saved account) authenticates afresh and makes one cheap read.
+    Saving never calls the carrier.
+- **Shipping Settings** (Shipping Manager): master switch **Enabled** (off by default; the
+  scheduled jobs do nothing while it is off), default account and service level,
+  **Debug Logging**, retention days for labels and logs, tracking window, and the role that
+  is notified about failures.
+- **Shipping Log** (Shipping Manager, read-only). Every failed carrier call, every
+  successful non-GET call, and with **Debug Logging** also every successful GET. Request and
+  response are redacted (credentials, tokens and keys become `***`), label bytes are
+  replaced with `<binary N bytes>`, and bodies are cut at 64 KB. Rows older than **Log
+  Retention (Days)** (default 90) are deleted daily.
 
 ### Development
 
