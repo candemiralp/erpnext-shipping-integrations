@@ -69,3 +69,11 @@ The `status_*.json` fixtures follow `shippingstatus-v2.json` and the examples in
 `shippingstatus-v2-tt-status-codes.md`. `status_sandbox_multicollo.json` is a **sandbox capture**
 (2026-11-14, a multicollo shipment). The customer code, customer number and addresses were replaced
 with the test values (`DEVC`, `11223344`, the factory addresses).
+
+## Tracking Webhook v1 (story 10)
+
+Checked on **2026-11-14**: PostNL hasn't published it (ADR-015). The docs bundle above is unchanged (same
+sha256) and has no webhook pages, and the changelog has no entry for it. The only source is PostNL's Q&A
+"Renewed APIs and IT integrations" (19-03-2026):
+https://www.postnl.nl/api/assets/blt43aa441bfc1e29f2/bltc95e471d26d81c25/69bbd1ec6489cb823a37ddcc/questions-and-answers-renewed-apis-and-it-integrations-eng-19032026.pdf
+It announces the webhook and ShippingStatus v4 for the end of 2026, with no technical details.
