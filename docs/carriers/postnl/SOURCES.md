@@ -40,9 +40,32 @@ Also consulted: the changelog at https://developer.postnl.nl/operational-status/
 V4 rollout (May 2025), automatic S10 barcodes for V4 (2026-03-10) and the Shipment-and-Return label
 phase-out (2026-07-01).
 
+## Shippingstatus v2 (tracking, story 09)
+
+Downloaded on **2026-11-14**. PostNL has **no Shipping Status v4** yet (ADR-014): the bundle has no v4
+status page, and every v4 status path on the sandbox answers 404. These files are API version **v2**.
+
+| File | Source |
+|---|---|
+| `shippingstatus-v2.json` | https://api-sandbox.postnl.nl/shipment/v2/status/swagger.json (OpenAPI, `info.version` V2) |
+| `shippingstatus-v2-overview.md` | bundle `api-v2/endpoints-v2/send-track/shippingstatus/overview.md` |
+| `shippingstatus-v2-guidelines.md` | bundle `api-v2/endpoints-v2/send-track/shippingstatus/guidelines.md` |
+| `shippingstatus-v2-get-status-by-barcode.md` | bundle `api-v2/endpoints-v2/send-track/shippingstatus/get-status-by-barcode.md` |
+| `shippingstatus-v2-get-status-by-reference.md` | bundle `api-v2/endpoints-v2/send-track/shippingstatus/get-status-by-reference.md` |
+| `shippingstatus-v2-get-updated-status-by-customer-number.md` | bundle `api-v2/endpoints-v2/send-track/shippingstatus/get-updated-status-by-customer-number.md` |
+| `shippingstatus-v2-tt-status-codes.md` | bundle `api-v2/reference-data/t-t-status-codes.md` (status and event code tables, converted to Markdown) |
+
+The bundle is the same `2026-04-11-portal.zip` as above (same sha256); its v2 pages are dated 2026-11-04.
+
 ## Test fixtures
 
 `shipping_integrations/shipping/tests/fixtures/postnl/*.json` are **derived from these specs**:
 the response schemas, plus the error and warning messages documented in `errors-warnings-v4.md`. They
 are not sandbox captures, because no sandbox API key was available. Replace them with redacted sandbox
 responses when the acceptance run is done.
+
+The `status_*.json` fixtures follow `shippingstatus-v2.json` and the examples in the v2 pages (timestamps
+`dd-mm-yyyy HH:MM:SS`, Amsterdam time). `status_codes.json` is the complete status code list from
+`shippingstatus-v2-tt-status-codes.md`. `status_sandbox_multicollo.json` is a **sandbox capture**
+(2026-11-14, a multicollo shipment). The customer code, customer number and addresses were replaced
+with the test values (`DEVC`, `11223344`, the factory addresses).

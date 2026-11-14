@@ -1,0 +1,144 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-11-14 18:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "parcel",
+  "shipment",
+  "occurred_at",
+  "status",
+  "column_break_event",
+  "raw_code",
+  "raw_description",
+  "location",
+  "partner_tracking_number",
+  "source_section",
+  "source",
+  "column_break_source",
+  "dedupe_key"
+ ],
+ "fields": [
+  {
+   "fieldname": "parcel",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Parcel",
+   "options": "Shipping Parcel",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "shipment",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Shipment",
+   "options": "Shipment",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "occurred_at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Occurred At",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "CREATED\nPRE_ANNOUNCED\nHANDED_OVER\nIN_TRANSIT\nOUT_FOR_DELIVERY\nAVAILABLE_FOR_PICKUP\nDELIVERED\nEXCEPTION\nRETURNED_TO_SENDER\nCANCELLED",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_event",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "raw_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Raw Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "raw_description",
+   "fieldtype": "Small Text",
+   "label": "Raw Description",
+   "read_only": 1
+  },
+  {
+   "fieldname": "location",
+   "fieldtype": "Data",
+   "label": "Location",
+   "read_only": 1
+  },
+  {
+   "fieldname": "partner_tracking_number",
+   "fieldtype": "Data",
+   "label": "Partner Tracking Number",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_section",
+   "fieldtype": "Section Break",
+   "label": "Source"
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "in_standard_filter": 1,
+   "label": "Source",
+   "options": "poll\nwebhook\nmanual",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_source",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "dedupe_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Dedupe Key",
+   "no_copy": 1,
+   "read_only": 1,
+   "unique": 1
+  }
+ ],
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-11-14 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Shipping",
+ "name": "Shipping Tracking Event",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Shipping User"
+  },
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Shipping Manager"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "occurred_at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "status"
+}

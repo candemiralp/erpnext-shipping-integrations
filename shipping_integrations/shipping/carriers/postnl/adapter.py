@@ -1,4 +1,5 @@
-"""PostNL: pre-announced outbound labels for NL, BE and DE through the v4 APIs (ADR-008).
+"""PostNL: pre-announced outbound labels for NL, BE and DE through the v4 APIs (ADR-008), and their
+status through Shippingstatus v2 (ADR-014).
 
 Barcodes are reserved first (Barcode v4), then one Shipment v4 call creates the labels and the
 pre-announcement. Re-sending the same barcodes is how an ambiguous outcome is resolved.
@@ -7,7 +8,7 @@ pre-announcement. Re-sending the same barcodes is how an ambiguous outcome is re
 from ...core.adapter import BaseAdapter, Capabilities
 from ...core.enums import Direction, LabelFormat, ServiceLevel
 from ...core.errors import CarrierServerError
-from . import auth, mapping
+from . import auth, mapping, tracking
 
 LABEL_TIMEOUT = 60  # seconds to read a label response (overview §3.2)
 
@@ -26,7 +27,7 @@ class PostNLAdapter(BaseAdapter):
 		void=False,
 		reserve_tracking_numbers=True,
 		find_by_reference=False,
-		tracking_pull=False,
+		tracking_pull=True,  # Shippingstatus v2 (ADR-014)
 		tracking_push=False,
 		return_in_box=False,
 		label_formats=frozenset({LabelFormat.PDF_A6_PORTRAIT}),
@@ -111,6 +112,9 @@ class PostNLAdapter(BaseAdapter):
 			idempotent=False,  # an ambiguous outcome is resolved by re-sending the reserved barcodes
 		)
 		return mapping.from_postnl_labels(_json(response, "create_labels"), request)
+
+	def fetch_tracking(self, account, tracking_numbers):
+		return tracking.fetch_tracking(self, account, tracking_numbers)
 
 	def tracking_url(self, account, tracking_number, postal_code, country):
 		return mapping.tracking_url(tracking_number, postal_code, country)

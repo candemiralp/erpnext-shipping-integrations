@@ -134,7 +134,8 @@ ERPNext must already be on the bench.
 - **Shipping Settings** (Shipping Manager): master switch **Enabled** (off by default; the
   scheduled jobs do nothing while it is off), default account and service level,
   **Debug Logging**, retention days for labels and logs, tracking window, and the role that
-  is notified about failures.
+  is notified about failures. **Tracking Enabled** (off by default) and **Tracking Batch Size**
+  control parcel tracking (see *Tracking*).
 - **Shipping Log** (Shipping Manager, read-only). Every failed carrier call, every
   successful non-GET call, and with **Debug Logging** also every successful GET. Request and
   response are redacted (credentials, tokens and keys become `***`), label bytes are
@@ -235,7 +236,13 @@ ERPNext must already be on the bench.
       This is still to be confirmed in the sandbox (ADR-008).
     - PostNL can't cancel a label. **Void labels** voids it in ERPNext only: destroy the printed label.
       Whether unused labels are free is still to be confirmed with PostNL (ADR-013).
-    - Each parcel gets a tracking URL on `jouw.postnl.nl`.
+    - Each parcel gets a tracking URL on `jouw.postnl.nl`. Parcels to DE also get PostNL's **partner
+      tracking number** (the last-mile carrier's), shown on the parcel.
+  - **Tracking** uses PostNL's Shippingstatus **v2**, because there is no v4 status API yet (ADR-014).
+    The same API key needs access to it. It makes one call per parcel and reads the full history. A
+    parcel returned to the sender shows RETURNED_TO_SENDER, not DELIVERED. An unknown PostNL code is
+    shown as IN_TRANSIT (sorting phase) or EXCEPTION, and logged once in the Shipping Log
+    (`postnl_status`), so the map can be completed.
   - **Printing.** Print the PDF on the 10x15 printer at **100% scale** (no "fit to page"); PostNL
     forbids scaling labels. Check a test print scans before going live.
 - **Shipping Parcel** (read-only). One record per physical box, created by the label workflow:
@@ -310,6 +317,37 @@ ERPNext must already be on the bench.
     reprinted. When the stored file is missing, it says so and notifies the Shipping Managers; don't
     request a new label then, because that creates a new barcode.
   - Voided label files stay until the retention cleanup (story 14), for the audit.
+- **Tracking** (story 09). Parcel status is kept up to date by polling the carrier. Webhooks follow in
+  story 10.
+  - **Switch it on**: Shipping Settings → **Tracking Enabled**. Each Carrier Account has its own
+    **Tracking Enabled** (on by default) to leave one account out.
+  - **Schedule.** Every 15 minutes the poller asks the carrier about the parcels that are due, per
+    Carrier Account, in batches of **Tracking Batch Size**:
+
+    | Parcel status | Next poll |
+    |---|---|
+    | CREATED, PRE_ANNOUNCED | +4h, only between 08:00 and 22:00 |
+    | HANDED_OVER, IN_TRANSIT, EXCEPTION | +2h |
+    | OUT_FOR_DELIVERY, AVAILABLE_FOR_PICKUP | +1h |
+    | DELIVERED, RETURNED_TO_SENDER, CANCELLED, voided, or older than **Tracking Max (Days)** | stops |
+
+    The first poll is scheduled when the label is created. A failed poll is retried after 30 minutes ×
+    the number of failures, at most 4 hours (the parcel's **Poll Attempts**). When the carrier rejects
+    the credentials, that account stops for the run, the failure is logged once per 6 hours, and the
+    notify role gets a notification.
+  - **What you see.**
+    - The parcel's **Status**, **Status Detail**, **Last Event At** and **Delivered At**, and the
+      Shipment's **Parcel Status** (its least advanced parcel; any EXCEPTION wins).
+    - A tracking timeline on the parcel and on the Shipment (**Shipping Tracking Event**: read-only,
+      one row per carrier event, never stored twice).
+    - **Stalled** on a parcel: in transit without a new event for 72 hours. Polling goes on.
+  - **Refresh tracking** (button on the parcel and on a labelled Shipment, Shipping User and Manager):
+    asks the carrier now. It runs at most once per 5 minutes per parcel; within that time the button
+    says so.
+  - Events dated more than 24 hours in the future are stored but don't change the status (clock skew,
+    logged as `tracking_clock_skew`). Malformed events are logged (`tracking_ingest`) and skipped.
+  - Each status change emits a shipping event (`handed_over`, `in_transit`, `out_for_delivery`,
+    `available_for_pickup`, `delivered`, `exception`, `returned_to_sender`) for the outbox (story 11).
 - **Thermal printer (VEVOR) operator notes.**
   - Driver paper size **100x150 mm (4x6")**, scale **100% / actual size** (never "fit to page"),
     browser margins **none**, headers and footers **off**.

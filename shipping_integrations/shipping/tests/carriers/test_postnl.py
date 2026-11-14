@@ -7,12 +7,13 @@ HTTP goes through a real `CarrierHttpClient` over a scripted session that return
 import dataclasses
 import json
 import unittest
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from shipping_integrations.shipping.carriers.postnl import mapping
+from shipping_integrations.shipping.carriers.postnl import mapping, tracking
 from shipping_integrations.shipping.carriers.postnl.adapter import PostNLAdapter
-from shipping_integrations.shipping.core.enums import Direction, Environment, ServiceLevel
+from shipping_integrations.shipping.core.enums import Direction, Environment, ParcelStatus, ServiceLevel
 from shipping_integrations.shipping.core.errors import (
 	CapabilityError,
 	CarrierAuthError,
@@ -105,13 +106,46 @@ def error(status: int, name: str):
 	return response(status, fixture(name))
 
 
+class RoutedSession(FakeSession):
+	"""Answers by URL: labelconfirm with the label fixture, status calls with the barcode's fixture."""
+
+	def __init__(self, label_fixture: str, statuses: dict[str, str]):
+		super().__init__()
+		self.label_fixture = label_fixture
+		self.statuses = statuses
+
+	def request(self, method, url, **kwargs):
+		self.calls.append({"method": method, "url": url, **kwargs})
+		if url.endswith(mapping.SHIPMENT_PATH):
+			return response(200, fixture(self.label_fixture))
+		barcode = url.rsplit("/", 1)[-1]
+		if "/status/barcode/" in url and barcode in self.statuses:
+			return response(200, fixture(self.statuses[barcode]))
+		raise AssertionError(f"unexpected call: {method} {url}")
+
+
+STATUS_FIXTURES = {"3SDEVC000000011": "status_nl_delivered", "3SDEVC000000012": "status_be_in_transit"}
+
+
 class _PostNLContract(AdapterContractTests):
 	label_fixture = "labelconfirm_nl_multi"
 	receiver = None
 	parcel_count = 2
 
 	def make_adapter(self):
-		return make_adapter(self.label_fixture)[0]
+		account = make_account()
+		session = RoutedSession(self.label_fixture, STATUS_FIXTURES)
+		client = CarrierHttpClient(
+			session,
+			auth=PostNLAdapter.make_auth(account, cache=None, session=session),
+			parse_error=PostNLAdapter.parse_error,
+			secrets=[API_KEY],
+			sleep=lambda seconds: None,
+		)
+		return PostNLAdapter(client)
+
+	def tracking_numbers(self):
+		return list(STATUS_FIXTURES)
 
 	def make_account(self):
 		return make_account()
@@ -471,8 +505,8 @@ class TestPostNLAdapter(unittest.TestCase):
 	def test_capabilities(self):
 		caps = PostNLAdapter.capabilities
 		self.assertEqual(caps.directions, {Direction.OUTBOUND})
-		self.assertTrue(caps.multi_parcel and caps.reserve_tracking_numbers)
-		self.assertFalse(caps.void or caps.find_by_reference or caps.tracking_pull or caps.tracking_push)
+		self.assertTrue(caps.multi_parcel and caps.reserve_tracking_numbers and caps.tracking_pull)
+		self.assertFalse(caps.void or caps.find_by_reference or caps.tracking_push)
 		self.assertEqual(caps.required_credentials, {"api_key", "customer_code", "customer_number"})
 		self.assertEqual(PostNLAdapter.display_name(), "PostNL")
 
@@ -623,3 +657,209 @@ class TestPostNLAdapter(unittest.TestCase):
 	def test_request_with_reserved_numbers_passes_validate(self):
 		request = dataclasses.replace(make_request(parcel_count=2), reserved_tracking_numbers=("3SA", "3SB"))
 		self.assertEqual(self.adapter.validate(self.account, request), [])
+
+
+class TestTrackingMapping(unittest.TestCase):
+	"""Shippingstatus v2 (ADR-014): the status list, unknown codes, returns and timestamps."""
+
+	def events(self, name, barcode="3SDEVC000000011"):
+		notices = []
+		events = tracking.events_from_status(barcode, fixture(name), notices)
+		return events, notices
+
+	def test_every_postnl_status_code_maps(self):
+		codes = fixture("status_codes")
+		self.assertEqual(len(codes), 23, "PostNL's list: 1-23 without 10, plus 99")
+		for row in codes:
+			with self.subTest(code=row["code"], description=row["description_en"]):
+				status, known = mapping.parcel_status(row["code"], row["phase"])
+				self.assertTrue(known, "every listed code is in POSTNL_STATUS_MAP or ignored")
+				if row["code"] in mapping.IGNORED_STATUS_CODES:
+					self.assertIsNone(status)
+				else:
+					self.assertIsInstance(status, ParcelStatus)
+		self.assertEqual(
+			set(mapping.POSTNL_STATUS_MAP) | mapping.IGNORED_STATUS_CODES, {row["code"] for row in codes}
+		)
+
+	def test_key_codes(self):
+		expected = {
+			"1": ParcelStatus.PRE_ANNOUNCED,
+			"2": ParcelStatus.HANDED_OVER,
+			"5": ParcelStatus.IN_TRANSIT,
+			"7": ParcelStatus.OUT_FOR_DELIVERY,
+			"8": ParcelStatus.EXCEPTION,
+			"11": ParcelStatus.DELIVERED,
+			"12": ParcelStatus.AVAILABLE_FOR_PICKUP,
+		}
+		for code, status in expected.items():
+			with self.subTest(code=code):
+				self.assertEqual(mapping.POSTNL_STATUS_MAP[code], status)
+
+	def test_unknown_code_falls_back_by_phase(self):
+		self.assertEqual(mapping.parcel_status("24", "2"), (ParcelStatus.IN_TRANSIT, False))
+		self.assertEqual(mapping.parcel_status("27", "3"), (ParcelStatus.EXCEPTION, False))
+		self.assertEqual(mapping.parcel_status("28", None), (ParcelStatus.EXCEPTION, False))
+
+	def test_unknown_codes_become_events_and_notices(self):
+		events, notices = self.events("status_unknown_code", "3SDEVC000000014")
+		self.assertEqual(
+			[(e.raw_code, e.status) for e in events],
+			[
+				("1", ParcelStatus.PRE_ANNOUNCED),
+				("24", ParcelStatus.IN_TRANSIT),
+				("27", ParcelStatus.EXCEPTION),
+			],
+		)
+		self.assertEqual(
+			[(n.kind, n.key) for n in notices], [("postnl_status", "24"), ("postnl_status", "27")]
+		)
+		self.assertIn("mapped to EXCEPTION", notices[1].message)
+
+	def test_delivered_history(self):
+		events, notices = self.events("status_nl_delivered")
+		self.assertEqual(notices, [])
+		self.assertEqual(
+			[(e.raw_code, e.status) for e in sorted(events, key=lambda e: e.occurred_at)],
+			[
+				("1", ParcelStatus.PRE_ANNOUNCED),
+				("2", ParcelStatus.HANDED_OVER),
+				("5", ParcelStatus.IN_TRANSIT),
+				("7", ParcelStatus.OUT_FOR_DELIVERY),
+				("11", ParcelStatus.DELIVERED),
+			],
+		)
+		delivered = max(events, key=lambda e: e.occurred_at)
+		self.assertEqual(delivered.raw_description, "Shipment delivered")
+		self.assertTrue(all(e.tracking_number == "3SDEVC000000011" for e in events))
+
+	def test_timestamps_are_amsterdam_time(self):
+		events, _notices = self.events("status_nl_delivered")
+		delivered = max(events, key=lambda e: e.occurred_at)
+		# 13-11-2026 13:41:27 in Amsterdam (CET, UTC+1)
+		self.assertEqual(
+			delivered.occurred_at.astimezone(timezone.utc),
+			datetime(2026, 11, 13, 12, 41, 27, tzinfo=timezone.utc),
+		)
+		summer = tracking._time({"TimeStamp": "01-07-2026 12:00:00"})
+		self.assertEqual(summer.utcoffset(), timedelta(hours=2))
+
+	def test_current_status_only(self):
+		events, _notices = self.events("status_be_in_transit", "3SDEVC000000012")
+		self.assertEqual([(e.raw_code, e.status) for e in events], [("5", ParcelStatus.IN_TRANSIT)])
+
+	def test_return_to_sender_is_not_delivered(self):
+		events, _notices = self.events("status_returned", "3SDEVC000000013")
+		final = [e for e in events if e.occurred_at == max(e.occurred_at for e in events)]
+		self.assertEqual(
+			sorted((e.raw_code, e.status) for e in final),
+			[("11", ParcelStatus.RETURNED_TO_SENDER), ("J63", ParcelStatus.RETURNED_TO_SENDER)],
+		)
+		self.assertNotIn(ParcelStatus.DELIVERED, {e.status for e in events})
+		j63 = next(e for e in events if e.raw_code == "J63")
+		self.assertEqual(j63.location, "123456")
+
+	def test_not_found_has_no_events(self):
+		events, notices = self.events("status_not_found", "3SDEVC000000099")
+		self.assertEqual((events, notices), ([], []))
+
+	def test_malformed_entries_are_skipped_with_a_notice(self):
+		events, notices = self.events("status_malformed", "3SDEVC000000015")
+		self.assertEqual([e.raw_code for e in sorted(events, key=lambda e: e.occurred_at)], ["1", "7"])
+		self.assertEqual([n.kind for n in notices], ["postnl_tracking_malformed"] * 2)
+		self.assertTrue(all(n.key == "3SDEVC000000015" for n in notices))
+
+	def test_sandbox_multicollo_is_matched_by_barcode(self):
+		"""Captured from the sandbox (redacted): both parcels of a multicollo shipment come back for
+		either barcode, in no particular order."""
+		payload = fixture("status_sandbox_multicollo")
+		for barcode, expected in (
+			("3SDEVC676319578", "15:13:57.910000"),
+			("3SDEVC567173522", "15:13:58.470000"),
+		):
+			with self.subTest(barcode=barcode):
+				notices = []
+				events = tracking.events_from_status(barcode, payload, notices)
+				self.assertEqual(notices, [])
+				self.assertTrue(events)
+				self.assertEqual({e.tracking_number for e in events}, {barcode})
+				# The current status is repeated in OldStatus; it comes out once.
+				self.assertEqual(
+					[(e.raw_code, e.status) for e in events], [("1", ParcelStatus.PRE_ANNOUNCED)]
+				)
+				self.assertEqual({e.occurred_at.time().isoformat() for e in events}, {expected})
+
+	def test_another_parcels_status_is_never_taken(self):
+		payload = fixture("status_sandbox_multicollo")
+		self.assertEqual(tracking.events_from_status("3SDEVC000000001", payload, []), [])
+
+	def test_fractions_of_a_second_and_empty_objects(self):
+		at = tracking._time({"TimeStamp": "14-11-2026 15:11:26.871"})
+		self.assertEqual((at.second, at.microsecond), (26, 871000))
+		self.assertIsNone(tracking._time({"TimeStamp": {}}))
+		self.assertEqual(tracking._text({}), "")
+		event = tracking._event("3S1", at, ParcelStatus.IN_TRANSIT, "5", {}, {})
+		self.assertEqual((event.raw_description, event.location), ("", None))
+
+	def test_garbage_payloads_give_no_events(self):
+		for payload in (None, [], "text", {"CompleteStatus": None}, {"CompleteStatus": {"Shipment": "x"}}):
+			with self.subTest(payload=payload):
+				self.assertEqual(tracking.events_from_status("3S1", payload, []), [])
+
+
+class TestFetchTracking(unittest.TestCase):
+	def setUp(self):
+		self.account = make_account()
+
+	def test_one_get_per_barcode_with_history(self):
+		adapter, session = make_adapter("status_nl_delivered", "status_be_in_transit")
+		events = adapter.fetch_tracking(
+			self.account, ["3SDEVC000000011", "3SDEVC000000012", "3SDEVC000000011"]
+		)
+		self.assertEqual({e.tracking_number for e in events}, {"3SDEVC000000011", "3SDEVC000000012"})
+		self.assertEqual([call["method"] for call in session.calls], ["GET", "GET"])
+		self.assertEqual(session.calls[0]["url"], f"{SANDBOX}/shipment/v2/status/barcode/3SDEVC000000011")
+		self.assertEqual(session.calls[0]["params"], {"detail": "true", "language": "EN"})
+		self.assertEqual(session.calls[0]["headers"]["apikey"], API_KEY)
+
+	def test_404_skips_only_that_barcode(self):
+		adapter, _session = make_adapter(response(404, {"message": "Not found"}), "status_be_in_transit")
+		events = adapter.fetch_tracking(self.account, ["3SDEVC000000099", "3SDEVC000000012"])
+		self.assertEqual({e.tracking_number for e in events}, {"3SDEVC000000012"})
+
+	def test_unknown_codes_are_collected_on_the_adapter(self):
+		adapter, _session = make_adapter("status_unknown_code")
+		adapter.fetch_tracking(self.account, ["3SDEVC000000014"])
+		self.assertEqual([n.key for n in adapter.notices], ["24", "27"])
+
+	def test_auth_error_fails_the_batch(self):
+		adapter, _session = make_adapter(error(401, "error_401"), error(401, "error_401"))  # one refresh
+		with self.assertRaises(CarrierAuthError):
+			adapter.fetch_tracking(self.account, ["3SDEVC000000011"])
+
+	def test_rate_limit_fails_the_batch(self):
+		adapter, _session = make_adapter(*[error(429, "error_429")] * 4)
+		with self.assertRaises(CarrierRateLimitError):
+			adapter.fetch_tracking(self.account, ["3SDEVC000000011"])
+
+	def test_non_json_answer(self):
+		adapter, _session = make_adapter(response(200, content=b"<html>"))
+		with self.assertRaises(CarrierServerError):
+			adapter.fetch_tracking(self.account, ["3SDEVC000000011"])
+
+	def test_production_base_url(self):
+		account = make_account(environment=Environment.PRODUCTION)
+		adapter, session = make_adapter("status_be_in_transit", account=account)
+		adapter.fetch_tracking(account, ["3SDEVC000000012"])
+		self.assertTrue(session.calls[0]["url"].startswith("https://api.postnl.nl/shipment/v2/status/"))
+
+
+class TestPartnerBarcode(unittest.TestCase):
+	def test_cross_border_label_carries_the_partner_number(self):
+		request = make_request(DE_RECEIVER)
+		result = mapping.from_postnl_labels(fixture("labelconfirm_de"), request)
+		self.assertEqual(result.parcels[0].partner_tracking_number, "00340434161094042557")
+
+	def test_domestic_label_has_none(self):
+		result = mapping.from_postnl_labels(fixture("labelconfirm_nl_single"), make_request())
+		self.assertIsNone(result.parcels[0].partner_tracking_number)

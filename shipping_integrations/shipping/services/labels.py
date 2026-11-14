@@ -33,7 +33,7 @@ from ..core.errors import (
 )
 from ..core.model import ParcelLabel
 from ..core.status import aggregate, assert_transition
-from . import accounts, registry
+from . import accounts, registry, tracking
 from .events import emit
 from .log import log_once, notify, write_log
 from .requests import build_request
@@ -605,6 +605,7 @@ def _persist(
 				or (tracking_url_for and tracking_url_for(label.tracking_number)),
 				"return_code": label.return_code,
 				"return_expires_on": label.expires_on,
+				"partner_tracking_number": label.partner_tracking_number or parcel.partner_tracking_number,
 			}
 		)
 		parcel.save(ignore_permissions=True)
@@ -644,6 +645,7 @@ def _persist(
 		shipment_id=carrier_shipment_id,
 		status="Booked",
 	)
+	tracking.schedule_first_poll([parcel.name for parcel in parcels.values()], carrier)
 	emit("label_created", doc.name)
 	numbers = ", ".join(parcels[index].tracking_number for index in sorted(parcels))
 	_comment(doc, _("Label created with {0}: {1}").format(carrier_title, numbers))

@@ -17,5 +17,20 @@ frappe.ui.form.on("Shipping Parcel", {
 				})
 			);
 		}
+		// Tracking (story 09): the events, and a refresh at most every 5 minutes.
+		if (frm.doc.tracking_number) {
+			shipping_integrations.show_tracking(frm, "tracking_timeline", {
+				parcel: frm.doc.name,
+			});
+		}
+		const final = ["DELIVERED", "RETURNED_TO_SENDER", "CANCELLED"].includes(frm.doc.status);
+		if (frm.doc.tracking_number && !frm.doc.voided && !final) {
+			frm.add_custom_button(__("Refresh tracking"), () =>
+				shipping_integrations.refresh_tracking(
+					{ parcel: frm.doc.name },
+					{ after: () => frm.reload_doc() }
+				)
+			);
+		}
 	},
 });

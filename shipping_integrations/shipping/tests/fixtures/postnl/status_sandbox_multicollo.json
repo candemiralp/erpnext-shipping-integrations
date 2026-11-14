@@ -1,0 +1,152 @@
+{
+	"CompleteStatus": {
+		"Shipment": [
+			{
+				"MainBarcode": "3SDEVC676319578",
+				"Barcode": "3SDEVC567173522",
+				"ShipmentAmount": "2",
+				"ShipmentCounter": "2",
+				"Customer": {
+					"CustomerCode": "DEVC",
+					"CustomerNumber": "11223344",
+					"Name": "Testaccount API PNP"
+				},
+				"ProductCode": "003085",
+				"ProductDescription": "Parcel bulk, linear",
+				"Reference": "SHIPMENT-00003",
+				"DeliveryDate": "2026-11-16",
+				"Dimension": {
+					"Height": {},
+					"Length": {},
+					"Volume": {},
+					"Weight": {},
+					"Width": {}
+				},
+				"Address": [
+					{
+						"AddressType": "01",
+						"City": "Amsterdam",
+						"CompanyName": {},
+						"CountryCode": "NL",
+						"FirstName": {},
+						"HouseNumber": "1",
+						"HouseNumberSuffix": {},
+						"LastName": "Jan Jansen",
+						"Street": "Damrak",
+						"Zipcode": "1012LG"
+					},
+					{
+						"AddressType": "02",
+						"City": "Utrecht",
+						"CompanyName": "Magnatlas B.V.",
+						"CountryCode": "NL",
+						"HouseNumber": "10",
+						"HouseNumberSuffix": {},
+						"Street": "Industrieweg",
+						"Zipcode": "3542AD"
+					}
+				],
+				"Event": {
+					"Code": "A01",
+					"Description": "Shipment expected, but not yet arrived or processed at PostNL",
+					"DestinationLocationCode": {},
+					"LocationCode": "888888",
+					"RouteCode": {},
+					"RouteName": {},
+					"TimeStamp": "14-11-2026 15:13:58.47"
+				},
+				"Expectation": {
+					"ETAFrom": "2026-11-16T14:30:00",
+					"ETATo": "2026-11-16T17:00:00"
+				},
+				"Status": {
+					"TimeStamp": "14-11-2026 15:13:58.47",
+					"StatusCode": "1",
+					"StatusDescription": "Shipment pre-alerted",
+					"PhaseCode": "1",
+					"PhaseDescription": "Collection"
+				},
+				"OldStatus": {
+					"TimeStamp": "14-11-2026 15:13:58.47",
+					"StatusCode": "1",
+					"StatusDescription": "Shipment pre-alerted",
+					"PhaseCode": "1",
+					"PhaseDescription": "Collection"
+				}
+			},
+			{
+				"MainBarcode": "3SDEVC676319578",
+				"Barcode": "3SDEVC676319578",
+				"ShipmentAmount": "2",
+				"ShipmentCounter": "1",
+				"Customer": {
+					"CustomerCode": "DEVC",
+					"CustomerNumber": "11223344",
+					"Name": "Testaccount API PNP"
+				},
+				"ProductCode": "003085",
+				"ProductDescription": "Parcel bulk, linear",
+				"Reference": "SHIPMENT-00003",
+				"DeliveryDate": "2026-11-16",
+				"Dimension": {
+					"Height": {},
+					"Length": {},
+					"Volume": {},
+					"Weight": {},
+					"Width": {}
+				},
+				"Address": [
+					{
+						"AddressType": "01",
+						"City": "Amsterdam",
+						"CompanyName": {},
+						"CountryCode": "NL",
+						"FirstName": {},
+						"HouseNumber": "1",
+						"HouseNumberSuffix": {},
+						"LastName": "Jan Jansen",
+						"Street": "Damrak",
+						"Zipcode": "1012LG"
+					},
+					{
+						"AddressType": "02",
+						"City": "Utrecht",
+						"CompanyName": "Magnatlas B.V.",
+						"CountryCode": "NL",
+						"HouseNumber": "10",
+						"HouseNumberSuffix": {},
+						"Street": "Industrieweg",
+						"Zipcode": "3542AD"
+					}
+				],
+				"Event": {
+					"Code": "A01",
+					"Description": "Shipment expected, but not yet arrived or processed at PostNL",
+					"DestinationLocationCode": {},
+					"LocationCode": "888888",
+					"RouteCode": {},
+					"RouteName": {},
+					"TimeStamp": "14-11-2026 15:13:57.91"
+				},
+				"Expectation": {
+					"ETAFrom": "2026-11-16T14:30:00",
+					"ETATo": "2026-11-16T17:00:00"
+				},
+				"Status": {
+					"TimeStamp": "14-11-2026 15:13:57.91",
+					"StatusCode": "1",
+					"StatusDescription": "Shipment pre-alerted",
+					"PhaseCode": "1",
+					"PhaseDescription": "Collection"
+				},
+				"OldStatus": {
+					"TimeStamp": "14-11-2026 15:13:57.91",
+					"StatusCode": "1",
+					"StatusDescription": "Shipment pre-alerted",
+					"PhaseCode": "1",
+					"PhaseDescription": "Collection"
+				}
+			}
+		]
+	}
+}

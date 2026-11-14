@@ -1,10 +1,11 @@
 """Carrier-neutral domain objects. A constructed object is valid: `__post_init__` raises
 `ShippingValidationError` listing every violation of that object."""
 
+import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from types import MappingProxyType
 
@@ -129,6 +130,7 @@ class ParcelLabel:
 	tracking_url: str | None
 	return_code: str | None = None  # returns: QR/ID the customer shows
 	expires_on: date | None = None
+	partner_tracking_number: str | None = None  # cross-border: the last-mile partner's number
 
 
 @dataclass(frozen=True)
@@ -151,6 +153,23 @@ class TrackingEvent:
 	def __post_init__(self):
 		if self.occurred_at.utcoffset() is None:
 			raise ValueError(f"TrackingEvent for {self.tracking_number} needs a tz-aware occurred_at")
+
+	def dedupe_key(self, carrier: str) -> str:
+		"""The event's natural key. The time is taken in UTC, so the same event reported with
+		another offset (poll vs. webhook) has the same key."""
+		at = self.occurred_at.astimezone(timezone.utc).isoformat()
+		raw = "\x1f".join((carrier, self.tracking_number, self.raw_code, at))
+		return hashlib.sha256(raw.encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Notice:
+	"""A non-fatal problem an adapter met (unknown code, skipped entry). Services log it once per
+	(kind, key), so the adapter itself stays pure."""
+
+	kind: str
+	key: str
+	message: str
 
 
 @dataclass(frozen=True, repr=False)

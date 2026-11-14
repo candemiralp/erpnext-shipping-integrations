@@ -12,7 +12,9 @@
   "debug_logging",
   "label_retention_days",
   "log_retention_days",
-  "tracking_max_days"
+  "tracking_max_days",
+  "tracking_enabled",
+  "tracking_batch_size"
  ],
  "fields": [
   {
@@ -75,11 +77,25 @@
    "fieldtype": "Int",
    "label": "Tracking Max (Days)",
    "non_negative": 1
+  },
+  {
+   "default": "0",
+   "description": "Poll the carriers for parcel status. Carrier Accounts can opt out with their own Tracking Enabled.",
+   "fieldname": "tracking_enabled",
+   "fieldtype": "Check",
+   "label": "Tracking Enabled"
+  },
+  {
+   "default": "50",
+   "description": "Tracking numbers per carrier call (per batch) when polling.",
+   "fieldname": "tracking_batch_size",
+   "fieldtype": "Int",
+   "label": "Tracking Batch Size"
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-13 22:20:17.417374",
+ "modified": "2026-11-14 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Shipping",
  "name": "Shipping Settings",
