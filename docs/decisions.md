@@ -701,3 +701,58 @@ started, how failures surface, and how the later label-UX work (06a) prints.
   tells operators to check a test print.
 - Story 08 adds reprints (a printed parcel in a new run). Story 12 fills return parcels.
 - Story 06a calls `print_parcels`.
+
+---
+
+## ADR-012: Label UX: Ship with carrier, labels on the Shipment, shipping desk (story 06a, 2026-11-14)
+
+**Context.** Users found the label flow too fragmented: Delivery Note, Shipment, a manual reload,
+the Shipping Parcel list, the parcel form, then the PDF. Story 06a (`docs/stories/06a-label-ux.md`) was
+added after 06 and built on story 07's print runs. Agreed with the user: 07 first, then 06a. Delivery
+Notes that never ship get a manual "No shipment needed" mark.
+
+**Decision.**
+- **One service module** (`services/desk.py`) for the ship flow, the Shipment's labels, printing and the
+  desk rows. Its whitelisted actions check permission on their target.
+- **Ship with carrier** reuses story 05's `create_shipment_from_delivery_note` (idempotent, row lock) with
+  `submit=False`, then:
+  - runs `label_problems` (the same check as `before_submit`) and submits in a savepoint;
+  - when it can't submit, keeps the draft and **returns** the problems (not thrown, so the draft and its
+    reason survive the request);
+  - removes the draft's own orange warning from the message log, so the problems show once;
+  - asks the carrier for the label only when `label_refusal` (new public alias of `_refusal`) allows it,
+    and otherwise reports the reason.
+- **Ship selected**: default parcels (the items' net weight in kg), each Delivery Note in its own
+  savepoint, one result per note.
+- **Per-box weight in the dialog** is rounded **up** to 0.1 kg. ERPNext stores Shipment Parcel weights
+  with one decimal, and rounding half up could understate the weight (1.24 → 1.2).
+- **Live result (B)**: the open Shipment form reloads on Frappe's realtime `doc_update` (the label job
+  already sends it). A poll every 3 s for up to 2 minutes while REQUESTED covers a missing socket
+  connection. FAILED and UNKNOWN show `si_label_error` as the form intro.
+- **Labels on the Shipment (A)**: a "Labels" dashboard section from `get_shipment_labels`, plus **Print
+  labels**, which runs `print_runs.print_parcels` with the unprinted, non-voided labels. Connections list
+  Shipping Parcel through `override_doctype_dashboards`; ERPNext's Shipment has no dashboard of its own.
+- **Shipping desk (G2)**: script report "Delivery Notes to Ship".
+  - `ref_doctype` is Shipment: the Shipping roles have report rights there, not necessarily on Delivery
+    Note.
+  - Rows come from `frappe.get_list("Delivery Note")`, so the user's Delivery Note permissions still
+    apply.
+  - Status is computed per request, never stored, so it can't drift.
+  - Each Delivery Note's active Shipment is its oldest non-cancelled one, the same rule as story 05.
+  - Statuses: Not shipped, Shipment draft, Awaiting label (not requested or running), Label unknown,
+    Label failed, Labelled not printed, Printed (every label printed), Label voided (story 08), Not
+    required.
+  - The default "To do" hides Printed, Not required and Label voided.
+- **Shared dialogs** (`public/js/shipping_ui.js`, `app_include_js`): Ship with carrier and the print
+  dialog (Open PDF, Mark as printed), used by the Delivery Note form, the Shipment form and the report.
+- **"No shipment needed"**: Delivery Note custom field `si_no_shipment_needed` (Check, read-only,
+  `allow_on_submit`, `no_copy`). It's set only through `mark_no_shipment_needed`, which needs a Shipping
+  role and read on the Delivery Note, so Shipping Users don't need write on Delivery Notes. A Delivery
+  Note with an active Shipment can't be marked.
+
+**Consequences.**
+- Shipping Users need read access to Delivery Notes (as ADR-006 already says) to use Ship with carrier
+  and the desk.
+- Reprinting a printed label waits for story 08: Print skips printed labels.
+- The default-parcel path in Python still sends the summed weight to ERPNext, which rounds it to one
+  decimal.

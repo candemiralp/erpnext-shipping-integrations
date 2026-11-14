@@ -26,6 +26,11 @@ frappe.ui.form.on("Shipment", {
 	},
 
 	refresh(frm) {
+		show_label_status(frm);
+		watch_label_job(frm);
+		if (frm.doc.docstatus === 1) {
+			show_labels(frm);
+		}
 		if (frm.doc.docstatus !== 1 || !frm.has_perm("write")) {
 			return;
 		}
@@ -87,4 +92,111 @@ function enter_tracking(call) {
 		},
 	});
 	dialog.show();
+}
+
+// --- Labels on the Shipment (story 06a)
+
+const LABEL_STATUS = {
+	REQUESTED: ["blue", __("Creating label…")],
+	FAILED: ["red", __("Label failed")],
+	UNKNOWN: ["orange", __("It is not known yet whether the carrier created the label")],
+};
+
+function show_label_status(frm) {
+	const [color, title] = LABEL_STATUS[frm.doc.si_label_status] || [];
+	if (!color || frm.doc.docstatus !== 1) {
+		frm.set_intro("");
+		return;
+	}
+	const reason = frm.doc.si_label_error ? `: ${frm.doc.si_label_error}` : "";
+	frm.set_intro(frappe.utils.escape_html(title + reason), color);
+}
+
+// Realtime `doc_update` reloads the form when the label job finishes; this poll covers a missing
+// socket connection (every 3 s, at most 2 minutes).
+function watch_label_job(frm) {
+	clearInterval(frm.__si_label_watch);
+	if (frm.doc.si_label_status !== "REQUESTED") {
+		return;
+	}
+	const name = frm.doc.name;
+	let tries = 0;
+	frm.__si_label_watch = setInterval(() => {
+		const [view, doctype, docname] = frappe.get_route();
+		if (++tries > 40 || view !== "Form" || doctype !== "Shipment" || docname !== name) {
+			clearInterval(frm.__si_label_watch);
+			return;
+		}
+		frappe.db.get_value("Shipment", name, "si_label_status").then(({ message }) => {
+			if (message && message.si_label_status !== "REQUESTED") {
+				clearInterval(frm.__si_label_watch);
+				frm.reload_doc();
+			}
+		});
+	}, 3000);
+}
+
+function show_labels(frm) {
+	const name = frm.doc.name;
+	frappe
+		.xcall(`${shipping_integrations.DESK}.get_shipment_labels`, { shipment: name })
+		.then((parcels) => {
+			if (!parcels.length || frm.doc.name !== name) {
+				return;
+			}
+			frm.dashboard.add_section(labels_html(parcels), __("Labels"));
+			const printable = parcels.filter((p) => p.label_file && !p.voided && !p.printed_at);
+			if (printable.length && frappe.model.can_create("Shipping Print Run")) {
+				frm.add_custom_button(
+					printable.length === parcels.length
+						? __("Print labels")
+						: __("Print unprinted labels"),
+					() =>
+						shipping_integrations.print_labels(
+							`${shipping_integrations.DESK}.print_shipment_labels`,
+							{ shipments: [name] },
+							{ after: () => frm.reload_doc() }
+						)
+				).addClass("btn-primary");
+			}
+		});
+}
+
+function labels_html(parcels) {
+	const escape = frappe.utils.escape_html;
+	const rows = parcels.map((p) => {
+		const tracking = p.tracking_url
+			? `<a href="${escape(p.tracking_url)}" target="_blank" rel="noopener">${escape(
+					p.tracking_number || ""
+			  )}</a>`
+			: escape(p.tracking_number || "");
+		const label = p.label_file
+			? `<a href="${escape(p.label_file)}" target="_blank">${__("Open label")}</a>`
+			: `<span class="text-muted">${__("No label")}</span>`;
+		const printed = p.voided
+			? `<span class="indicator-pill red">${__("Voided")}</span>`
+			: p.printed_at
+			? escape(
+					__("Printed {0} by {1}", [
+						frappe.datetime.str_to_user(p.printed_at),
+						p.printed_by_name || p.printed_by,
+					])
+			  )
+			: `<span class="indicator-pill orange">${__("Not printed")}</span>`;
+		return `<tr>
+			<td>${escape(String(p.parcel_index))}</td>
+			<td>${tracking}</td>
+			<td>${escape(p.status || "")}</td>
+			<td>${printed}</td>
+			<td>${label}</td>
+			<td><a href="/app/shipping-parcel/${encodeURIComponent(p.name)}">${escape(p.name)}</a></td>
+		</tr>`;
+	});
+	return `<table class="table table-sm" style="margin: 0">
+		<thead><tr>
+			<th>#</th><th>${__("Tracking Number")}</th><th>${__("Status")}</th>
+			<th>${__("Printed")}</th><th>${__("Label")}</th><th>${__("Parcel")}</th>
+		</tr></thead>
+		<tbody>${rows.join("")}</tbody>
+	</table>`;
 }

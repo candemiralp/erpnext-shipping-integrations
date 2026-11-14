@@ -175,4 +175,16 @@ CUSTOM_FIELDS = {
 			"insert_after": "si_house_number_addition",
 		},
 	],
+	"Delivery Note": [
+		{
+			"fieldname": "si_no_shipment_needed",
+			"fieldtype": "Check",
+			"label": "No Shipment Needed",
+			"description": "Customer pickup or own delivery: no carrier label (story 06a).",
+			"read_only": 1,
+			"allow_on_submit": 1,
+			"no_copy": 1,
+			"insert_after": "lr_date",
+		},
+	],
 }

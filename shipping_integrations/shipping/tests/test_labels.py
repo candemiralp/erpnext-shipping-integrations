@@ -739,64 +739,80 @@ class TestExternalLabels(LabelTestCase):
 			)
 
 
+def ensure_shipping_item() -> str:
+	# The test site skips the setup wizard, which normally makes the root Item Group and UOMs.
+	if not frappe.db.exists("Item Group", "All Item Groups"):
+		frappe.get_doc({"doctype": "Item Group", "item_group_name": "All Item Groups", "is_group": 1}).insert(
+			ignore_permissions=True
+		)
+	for uom in ("Nos", "Kg"):
+		if not frappe.db.exists("UOM", uom):
+			frappe.get_doc({"doctype": "UOM", "uom_name": uom}).insert(ignore_permissions=True)
+	if not frappe.db.exists("Item", "_Test Shipping Item"):
+		frappe.get_doc(
+			{
+				"doctype": "Item",
+				"item_code": "_Test Shipping Item",
+				"item_name": "Shipping Test Book",
+				"item_group": "All Item Groups",
+				"stock_uom": "Nos",
+				"is_stock_item": 0,
+			}
+		).insert(ignore_permissions=True)
+	return "_Test Shipping Item"
+
+
+def shipping_price_list() -> str:
+	if not frappe.db.exists("Price List", "_Test Shipping Selling"):
+		frappe.get_doc(
+			{
+				"doctype": "Price List",
+				"price_list_name": "_Test Shipping Selling",
+				"currency": "EUR",
+				"selling": 1,
+			}
+		).insert(ignore_permissions=True)
+	return "_Test Shipping Selling"
+
+
+def make_delivery_note(address: str, contact: str, *, weight_kg: float = 0) -> str:
+	"""A submitted Delivery Note to the test customer; `weight_kg`: the items' net weight in kg."""
+	from shipping_integrations.shipping.tests.utils import COMPANY, company_address
+
+	doc = frappe.get_doc(
+		{
+			"doctype": "Delivery Note",
+			"company": COMPANY,
+			"customer": ensure_customer(),
+			"currency": "EUR",
+			"conversion_rate": 1,
+			"selling_price_list": shipping_price_list(),
+			"price_list_currency": "EUR",
+			"plc_conversion_rate": 1,
+			"company_address": company_address(),
+			"shipping_address_name": address,
+			"customer_address": address,
+			"contact_person": contact,
+			"items": [{"item_code": ensure_shipping_item(), "qty": 2, "rate": 25}],
+		}
+	)
+	doc.insert(ignore_permissions=True)
+	doc.submit()
+	if weight_kg:
+		frappe.db.set_value(
+			"Delivery Note Item", doc.items[0].name, {"total_weight": weight_kg, "weight_uom": "Kg"}
+		)
+	return doc.name
+
+
 class TestShipmentFromDeliveryNote(LabelTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
-		# The test site skips the setup wizard, which normally makes the root Item Group and UOMs.
-		if not frappe.db.exists("Item Group", "All Item Groups"):
-			frappe.get_doc(
-				{"doctype": "Item Group", "item_group_name": "All Item Groups", "is_group": 1}
-			).insert(ignore_permissions=True)
-		if not frappe.db.exists("UOM", "Nos"):
-			frappe.get_doc({"doctype": "UOM", "uom_name": "Nos"}).insert(ignore_permissions=True)
-		if not frappe.db.exists("Item", "_Test Shipping Item"):
-			frappe.get_doc(
-				{
-					"doctype": "Item",
-					"item_code": "_Test Shipping Item",
-					"item_name": "Shipping Test Book",
-					"item_group": "All Item Groups",
-					"stock_uom": "Nos",
-					"is_stock_item": 0,
-				}
-			).insert(ignore_permissions=True)
+		ensure_shipping_item()
 
 	def delivery_note(self) -> str:
-		from shipping_integrations.shipping.tests.utils import COMPANY, company_address
-
-		doc = frappe.get_doc(
-			{
-				"doctype": "Delivery Note",
-				"company": COMPANY,
-				"customer": ensure_customer(),
-				"currency": "EUR",
-				"conversion_rate": 1,
-				"selling_price_list": self.price_list(),
-				"price_list_currency": "EUR",
-				"plc_conversion_rate": 1,
-				"company_address": company_address(),
-				"shipping_address_name": self.nl,
-				"customer_address": self.nl,
-				"contact_person": self.contact,
-				"items": [{"item_code": "_Test Shipping Item", "qty": 2, "rate": 25}],
-			}
-		)
-		doc.insert(ignore_permissions=True)
-		doc.submit()
-		return doc.name
-
-	def price_list(self) -> str:
-		if not frappe.db.exists("Price List", "_Test Shipping Selling"):
-			frappe.get_doc(
-				{
-					"doctype": "Price List",
-					"price_list_name": "_Test Shipping Selling",
-					"currency": "EUR",
-					"selling": 1,
-				}
-			).insert(ignore_permissions=True)
-		return "_Test Shipping Selling"
+		return make_delivery_note(self.nl, self.contact)
 
 	def test_creates_one_submitted_shipment_per_delivery_note(self):
 		dn = self.delivery_note()
