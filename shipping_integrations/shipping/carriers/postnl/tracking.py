@@ -17,7 +17,13 @@ from ...core.model import AccountConfig, Notice, TrackingEvent
 from . import mapping
 
 TIMEZONE = ZoneInfo("Europe/Amsterdam")  # PostNL's timestamps carry no offset
-_TIMESTAMP_FORMATS = ("%d-%m-%Y %H:%M:%S", "%Y-%m-%dT%H:%M:%S")
+# The sandbox adds fractions of a second ("14-11-2026 15:13:58.47"), which the docs don't show.
+_TIMESTAMP_FORMATS = (
+	"%d-%m-%Y %H:%M:%S.%f",
+	"%d-%m-%Y %H:%M:%S",
+	"%Y-%m-%dT%H:%M:%S.%f",
+	"%Y-%m-%dT%H:%M:%S",
+)
 QUERY = {"detail": "true", "language": "EN"}
 
 
@@ -47,7 +53,7 @@ def fetch_tracking(adapter, account: AccountConfig, tracking_numbers: Sequence[s
 def events_from_status(barcode: str, payload: Any, notices: list[Notice]) -> list[TrackingEvent]:
 	"""The tracking events in one Shippingstatus response. Malformed entries and unknown codes are
 	reported in `notices`; nothing here raises on a single bad entry."""
-	shipment = _shipment(payload)
+	shipment = _shipment(payload, barcode)
 	if shipment is None:
 		# "Not found" (yet) comes back as a 200 with warnings and no status.
 		return []
@@ -57,17 +63,21 @@ def events_from_status(barcode: str, payload: Any, notices: list[Notice]) -> lis
 	raw_events = [e for e in _list(shipment.get("Event")) if isinstance(e, dict)]
 
 	returned_since = min(
-		(at for e in raw_events if e.get("Code") in mapping.RETURN_EVENTS and (at := _time(e)) is not None),
+		(
+			at
+			for e in raw_events
+			if _text(e.get("Code")) in mapping.RETURN_EVENTS and (at := _time(e)) is not None
+		),
 		default=None,
 	)
 
 	events = []
 	for entry in statuses:
-		code, at = str(entry.get("StatusCode") or "").strip(), _time(entry)
+		code, at = _text(entry.get("StatusCode")), _time(entry)
 		if not code or at is None:
 			notices.append(_malformed(barcode, entry, "status"))
 			continue
-		status, known = mapping.parcel_status(code, str(entry.get("PhaseCode") or "").strip())
+		status, known = mapping.parcel_status(code, _text(entry.get("PhaseCode")))
 		if not known:
 			notices.append(
 				Notice(
@@ -84,7 +94,7 @@ def events_from_status(barcode: str, payload: Any, notices: list[Notice]) -> lis
 		events.append(_event(barcode, at, status, code, entry.get("StatusDescription"), None))
 
 	for entry in raw_events:
-		code = str(entry.get("Code") or "").strip()
+		code = _text(entry.get("Code"))
 		if code not in mapping.RETURNED_EVENTS:
 			continue
 		at = _time(entry)
@@ -101,19 +111,28 @@ def events_from_status(barcode: str, payload: Any, notices: list[Notice]) -> lis
 				entry.get("LocationCode"),
 			)
 		)
-	return sorted(events, key=lambda event: event.occurred_at)  # stable: on a tie, events follow statuses
+	# The sandbox repeats the current status in OldStatus: keep each (code, time) once.
+	unique = list({(event.raw_code, event.occurred_at): event for event in events}.values())
+	return sorted(unique, key=lambda event: event.occurred_at)  # stable: on a tie, events follow statuses
 
 
-def _shipment(payload: Any) -> dict | None:
+def _shipment(payload: Any, barcode: str) -> dict | None:
+	"""The entry of `barcode`. For a multicollo shipment PostNL lists every parcel of it, in no
+	particular order, whichever barcode was asked (seen in the sandbox): match on `Barcode`."""
 	if not isinstance(payload, dict):
 		return None
 	for key in ("CompleteStatus", "CurrentStatus"):
 		block = payload.get(key)
 		shipment = block.get("Shipment") if isinstance(block, dict) else None
-		if isinstance(shipment, list):  # one barcode, but PostNL may wrap it in a list
-			shipment = next((s for s in shipment if isinstance(s, dict)), None)
-		if isinstance(shipment, dict):
-			return shipment
+		entries = [entry for entry in _list(shipment) if isinstance(entry, dict)]
+		if not entries:
+			continue
+		for entry in entries:
+			if _text(entry.get("Barcode")) == barcode:
+				return entry
+		if len(entries) == 1 and not _text(entries[0].get("Barcode")):
+			return entries[0]
+		return None  # another parcel's status is never taken for this one
 	return None
 
 
@@ -123,8 +142,13 @@ def _list(value: Any) -> list:
 	return [value] if value else []
 
 
+def _text(value: Any) -> str:
+	"""A field as text. PostNL sends an empty value as `{}`, not null."""
+	return str(value).strip() if isinstance(value, str | int | float) else ""
+
+
 def _time(entry: dict) -> datetime | None:
-	raw = str(entry.get("TimeStamp") or entry.get("Timestamp") or "").strip()
+	raw = _text(entry.get("TimeStamp")) or _text(entry.get("Timestamp"))
 	for fmt in _TIMESTAMP_FORMATS:
 		try:
 			return datetime.strptime(raw, fmt).replace(tzinfo=TIMEZONE)
@@ -139,8 +163,8 @@ def _event(barcode, at, status, code, description, location) -> TrackingEvent:
 		occurred_at=at,
 		status=status,
 		raw_code=code,
-		raw_description=str(description or "").strip(),
-		location=str(location).strip() if location else None,
+		raw_description=_text(description),
+		location=_text(location) or None,
 	)
 
 

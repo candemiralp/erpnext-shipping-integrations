@@ -869,6 +869,22 @@ with a note on whether v2 has been phased out. The specs are in `docs/carriers/p
    Shipment v4 response (`shipment-v4.json`), and it can still change while the parcel is in the
    Netherlands.
 
+**Sandbox check (2026-11-14, the dev site's PostNL sandbox account).** The account's v4 API key also
+works for Shippingstatus v2, and four sandbox parcels (three Shipments, one of them multicollo) were
+read. The real responses differ from the docs:
+- **Timestamps have fractions of a second**: `14-11-2026 15:13:58.47`. They're parsed with and without.
+- **Multicollo:** `CompleteStatus.Shipment` is a **list of every parcel** of the shipment, whichever
+  barcode was asked, and not in parcel order. The entry is matched on `Barcode`; another parcel's status
+  is never used. A single-parcel shipment is a plain object.
+- **`OldStatus` and `Event` are objects** when there is one entry, lists when there are more.
+- **Empty values are `{}`**, not null (`DestinationLocationCode`, `RouteCode`, the `Dimension` fields).
+- **The current status is repeated in `OldStatus`**: each (code, time) is kept once.
+- `Expectation` gives an ETA window (`ETAFrom`/`ETATo`). It isn't used.
+- A real poll on dev (`poll_due`) moved all four parcels CREATED → PRE_ANNOUNCED (status code 1),
+  set the Shipments' Parcel Status, stored one event per parcel and scheduled the next poll at +4h. No
+  failures were logged. Sandbox parcels are never scanned, so later statuses can't be seen there; they
+  are covered by the spec-derived fixtures.
+
 **Decision** (the user chose v2 by barcode).
 - **PostNL `tracking_pull = True` on Shippingstatus v2** (`carriers/postnl/tracking.py`).
   - One `GET /status/barcode/{barcode}?detail=true&language=EN` per tracking number: `idempotent=True`,
@@ -956,8 +972,13 @@ with a note on whether v2 has been phased out. The specs are in `docs/carriers/p
   webhook).
 
 **Consequences.**
-- The acceptance criterion "sandbox parcels move through statuses" needs a sandbox key with Shippingstatus
-  access. The fixtures are derived from the spec (`SOURCES.md`), as in story 06.
+- Acceptance on the sandbox reaches PRE_ANNOUNCED only, because sandbox parcels are never scanned.
+  Statuses after that are proven by the spec-derived fixtures (`SOURCES.md`) until the first production
+  parcels.
+- Sites installed before story 09 had no stored Tracking Batch Size, so Shipping Settings refused to
+  save. The patch `set_tracking_batch_size` stores the default (50), but only where the settings were
+  saved before. On settings that were never saved, one stored value would make Frappe drop every other
+  field's default.
 - Polling cost is one PostNL call per due parcel. With the table's intervals, an in-transit parcel costs
   about 12 calls a day.
 - Story 10 calls `tracking.ingest(parcel, events, "webhook")`. Story 11 replaces the `emit` no-op.

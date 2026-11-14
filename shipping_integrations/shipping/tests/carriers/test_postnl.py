@@ -769,6 +769,38 @@ class TestTrackingMapping(unittest.TestCase):
 		self.assertEqual([n.kind for n in notices], ["postnl_tracking_malformed"] * 2)
 		self.assertTrue(all(n.key == "3SDEVC000000015" for n in notices))
 
+	def test_sandbox_multicollo_is_matched_by_barcode(self):
+		"""Captured from the sandbox (redacted): both parcels of a multicollo shipment come back for
+		either barcode, in no particular order."""
+		payload = fixture("status_sandbox_multicollo")
+		for barcode, expected in (
+			("3SDEVC676319578", "15:13:57.910000"),
+			("3SDEVC567173522", "15:13:58.470000"),
+		):
+			with self.subTest(barcode=barcode):
+				notices = []
+				events = tracking.events_from_status(barcode, payload, notices)
+				self.assertEqual(notices, [])
+				self.assertTrue(events)
+				self.assertEqual({e.tracking_number for e in events}, {barcode})
+				# The current status is repeated in OldStatus; it comes out once.
+				self.assertEqual(
+					[(e.raw_code, e.status) for e in events], [("1", ParcelStatus.PRE_ANNOUNCED)]
+				)
+				self.assertEqual({e.occurred_at.time().isoformat() for e in events}, {expected})
+
+	def test_another_parcels_status_is_never_taken(self):
+		payload = fixture("status_sandbox_multicollo")
+		self.assertEqual(tracking.events_from_status("3SDEVC000000001", payload, []), [])
+
+	def test_fractions_of_a_second_and_empty_objects(self):
+		at = tracking._time({"TimeStamp": "14-11-2026 15:11:26.871"})
+		self.assertEqual((at.second, at.microsecond), (26, 871000))
+		self.assertIsNone(tracking._time({"TimeStamp": {}}))
+		self.assertEqual(tracking._text({}), "")
+		event = tracking._event("3S1", at, ParcelStatus.IN_TRANSIT, "5", {}, {})
+		self.assertEqual((event.raw_description, event.location), ("", None))
+
 	def test_garbage_payloads_give_no_events(self):
 		for payload in (None, [], "text", {"CompleteStatus": None}, {"CompleteStatus": {"Shipment": "x"}}):
 			with self.subTest(payload=payload):

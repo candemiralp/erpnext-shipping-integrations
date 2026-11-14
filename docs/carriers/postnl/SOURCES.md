@@ -66,4 +66,6 @@ responses when the acceptance run is done.
 
 The `status_*.json` fixtures follow `shippingstatus-v2.json` and the examples in the v2 pages (timestamps
 `dd-mm-yyyy HH:MM:SS`, Amsterdam time). `status_codes.json` is the complete status code list from
-`shippingstatus-v2-tt-status-codes.md`.
+`shippingstatus-v2-tt-status-codes.md`. `status_sandbox_multicollo.json` is a **sandbox capture**
+(2026-11-14, a multicollo shipment). The customer code, customer number and addresses were replaced
+with the test values (`DEVC`, `11223344`, the factory addresses).

@@ -340,6 +340,22 @@ class TestScheduling(TrackingTestCase):
 		name = self.labelled("fake_push_only")
 		self.assertEqual([parcel.next_poll_at for parcel in self.parcels(name)], [None])
 
+	def test_patch_stores_the_batch_size_default_on_saved_settings(self):
+		from shipping_integrations.patches import set_tracking_batch_size
+
+		frappe.db.delete("Singles", {"doctype": "Shipping Settings", "field": "tracking_batch_size"})
+		set_tracking_batch_size.execute()
+		self.assertEqual(frappe.db.get_single_value("Shipping Settings", "tracking_batch_size"), 50)
+		set_settings(tracking_enabled=1)  # the settings save again
+
+	def test_patch_leaves_never_saved_settings_alone(self):
+		from shipping_integrations.patches import set_tracking_batch_size
+
+		frappe.db.delete("Singles", {"doctype": "Shipping Settings"})
+		set_tracking_batch_size.execute()
+		self.assertFalse(frappe.db.count("Singles", {"doctype": "Shipping Settings"}))
+		self.assertEqual(frappe.get_single("Shipping Settings").label_retention_days, 90)  # defaults
+
 	def test_patch_schedules_labelled_parcels(self):
 		from shipping_integrations.patches import schedule_tracking_polls
 
