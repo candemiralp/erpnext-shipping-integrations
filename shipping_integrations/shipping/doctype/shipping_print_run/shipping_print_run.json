@@ -1,0 +1,149 @@
+{
+ "actions": [],
+ "autoname": "SPR-.YYYY.-.#####",
+ "creation": "2026-11-14 13:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "status",
+  "include_return_labels",
+  "column_break_run",
+  "label_count",
+  "merged_file",
+  "printed_by",
+  "printed_at",
+  "parcels_section",
+  "parcels"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nReady\nPrinted\nFailed",
+   "default": "Draft",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "include_return_labels",
+   "fieldtype": "Check",
+   "label": "Include Return Labels",
+   "default": "1",
+   "description": "In-the-box return labels, each right after its outbound label"
+  },
+  {
+   "fieldname": "column_break_run",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "label_count",
+   "fieldtype": "Int",
+   "label": "Label Count",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "merged_file",
+   "fieldtype": "Attach",
+   "label": "Merged PDF",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "printed_by",
+   "fieldtype": "Link",
+   "label": "Printed By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "printed_at",
+   "fieldtype": "Datetime",
+   "label": "Printed At",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "parcels_section",
+   "fieldtype": "Section Break",
+   "label": "Parcels"
+  },
+  {
+   "fieldname": "parcels",
+   "fieldtype": "Table",
+   "label": "Parcels",
+   "options": "Shipping Print Run Item",
+   "no_copy": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-11-14 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Shipping",
+ "name": "Shipping Print Run",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "Shipping User",
+   "read": 1,
+   "create": 1,
+   "print": 1,
+   "report": 1
+  },
+  {
+   "role": "Shipping User",
+   "if_owner": 1,
+   "read": 1,
+   "write": 1,
+   "delete": 1
+  },
+  {
+   "role": "Shipping Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [
+  {
+   "title": "Draft",
+   "color": "Gray"
+  },
+  {
+   "title": "Ready",
+   "color": "Blue"
+  },
+  {
+   "title": "Printed",
+   "color": "Green"
+  },
+  {
+   "title": "Failed",
+   "color": "Red"
+  }
+ ],
+ "track_changes": 1
+}

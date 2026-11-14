@@ -42,5 +42,34 @@
 					listview.refresh();
 				});
 		});
+		if (!frappe.model.can_create("Shipping Print Run")) {
+			return;
+		}
+		listview.page.add_actions_menu_item(__("Create print run"), () => {
+			const shipments = listview.get_checked_items(true);
+			if (!shipments.length) {
+				return;
+			}
+			frappe
+				.xcall("shipping_integrations.shipping.services.print_runs.create_print_run", {
+					shipments,
+				})
+				.then(({ run, skipped }) => {
+					if (skipped.length) {
+						const lines = skipped.map(
+							({ shipment, reason }) =>
+								`<li>${frappe.utils.escape_html(
+									shipment
+								)}: ${frappe.utils.escape_html(reason)}</li>`
+						);
+						frappe.msgprint({
+							title: __("Create print run"),
+							indicator: "orange",
+							message: __("Skipped:") + `<ul>${lines.join("")}</ul>`,
+						});
+					}
+					frappe.set_route("Form", "Shipping Print Run", run);
+				});
+		});
 	};
 })();

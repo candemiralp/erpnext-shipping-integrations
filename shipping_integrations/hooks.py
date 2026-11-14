@@ -234,6 +234,8 @@ scheduler_events = {
 # -----------------------------------------------------------
 
 # ignore_links_on_delete = ["Communication", "ToDo"]
+# A log row records what happened; it never blocks deleting the document it refers to (ADR-011).
+ignore_links_on_delete = ["Shipping Log"]
 
 # Request Events
 # ----------------
