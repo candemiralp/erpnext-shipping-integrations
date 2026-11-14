@@ -1,6 +1,6 @@
 import dataclasses
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from shipping_integrations.shipping.core.enums import Direction, Environment, ParcelStatus, ServiceLevel
@@ -102,6 +102,20 @@ class TestTrackingEvent(unittest.TestCase):
 		with self.assertRaisesRegex(ValueError, "tz-aware"):
 			self.event(datetime(2026, 11, 13, 9, 0))
 		self.event(datetime(2026, 11, 13, 9, 0, tzinfo=timezone.utc))
+
+	def test_dedupe_key_ignores_the_offset(self):
+		utc = self.event(datetime(2026, 11, 13, 9, 0, tzinfo=timezone.utc))
+		amsterdam = self.event(datetime(2026, 11, 13, 10, 0, tzinfo=timezone(timedelta(hours=1))))
+		self.assertEqual(utc.dedupe_key("postnl"), amsterdam.dedupe_key("postnl"))
+		self.assertEqual(len(utc.dedupe_key("postnl")), 64)
+
+	def test_dedupe_key_differs_per_carrier_code_and_time(self):
+		at = datetime(2026, 11, 13, 9, 0, tzinfo=timezone.utc)
+		key = self.event(at).dedupe_key("postnl")
+		self.assertNotEqual(key, self.event(at).dedupe_key("dhl"))
+		self.assertNotEqual(key, self.event(at + timedelta(seconds=1)).dedupe_key("postnl"))
+		other_code = TrackingEvent("3S1", at, ParcelStatus.IN_TRANSIT, "J02", "Sorted", None)
+		self.assertNotEqual(key, other_code.dedupe_key("postnl"))
 
 
 class TestAccountConfig(unittest.TestCase):

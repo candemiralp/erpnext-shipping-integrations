@@ -214,3 +214,59 @@ shipping_integrations.reprint_label = function (parcel, { after } = {}) {
 			throw error;
 		});
 };
+
+// --- Tracking (story 09)
+
+shipping_integrations.TRACKING = "shipping_integrations.shipping.services.tracking";
+
+// Render the tracking events of a parcel or Shipment (`args`: {parcel} or {shipment}) into an HTML
+// field. Read-only; the events are written by the poller and webhooks only.
+shipping_integrations.show_tracking = function (frm, fieldname, args) {
+	const field = frm.get_field(fieldname);
+	if (!field) {
+		return;
+	}
+	frappe.xcall(`${shipping_integrations.TRACKING}.get_tracking_events`, args).then((events) => {
+		field.$wrapper.html(tracking_html(events || [], !args.parcel));
+	});
+};
+
+// Fetch the status now (at most once per 5 minutes per parcel), then `after()`.
+shipping_integrations.refresh_tracking = function (args, { after } = {}) {
+	return frappe.call({
+		method: `${shipping_integrations.TRACKING}.refresh_tracking`,
+		args,
+		freeze: true,
+		freeze_message: __("Asking the carrier..."),
+		callback: ({ message: result }) => {
+			frappe.show_alert({
+				message: frappe.utils.escape_html(result.message),
+				indicator: result.refreshed ? "green" : "orange",
+			});
+			after && after(result);
+		},
+	});
+};
+
+function tracking_html(events, with_parcel) {
+	const escape = frappe.utils.escape_html;
+	if (!events.length) {
+		return `<p class="text-muted">${__("No tracking events yet.")}</p>`;
+	}
+	const rows = events.map(
+		(e) => `<tr>
+			<td style="white-space: nowrap">${escape(frappe.datetime.str_to_user(e.occurred_at))}</td>
+			${with_parcel ? `<td>${escape(e.tracking_number || e.parcel)}</td>` : ""}
+			<td>${escape(e.status)}</td>
+			<td>${escape(e.raw_description || "")} <span class="text-muted">(${escape(e.raw_code)})</span></td>
+			<td>${escape(e.location || "")}</td>
+		</tr>`
+	);
+	return `<table class="table table-sm" style="margin: 0">
+		<thead><tr>
+			<th>${__("When")}</th>${with_parcel ? `<th>${__("Tracking Number")}</th>` : ""}
+			<th>${__("Status")}</th><th>${__("Carrier Event")}</th><th>${__("Location")}</th>
+		</tr></thead>
+		<tbody>${rows.join("")}</tbody>
+	</table>`;
+}

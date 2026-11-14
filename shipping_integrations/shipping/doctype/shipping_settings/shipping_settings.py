@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint
 
-POSITIVE_FIELDS = ("label_retention_days", "log_retention_days", "tracking_max_days")
+POSITIVE_FIELDS = ("label_retention_days", "log_retention_days", "tracking_max_days", "tracking_batch_size")
 
 
 class ShippingSettings(Document):

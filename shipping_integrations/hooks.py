@@ -193,6 +193,7 @@ doc_events = {
 scheduler_events = {
 	"cron": {
 		"*/10 * * * *": ["shipping_integrations.shipping.services.labels.sweep"],
+		"*/15 * * * *": ["shipping_integrations.shipping.services.tracking.poll"],
 	},
 	"daily": ["shipping_integrations.shipping.services.log.delete_old_logs"],
 }

@@ -134,6 +134,20 @@ CUSTOM_FIELDS = {
 			"search_index": 1,
 			"insert_after": "si_label_requested_at",
 		},
+		{
+			"fieldname": "si_tracking_section",
+			"fieldtype": "Section Break",
+			"label": "Tracking",
+			"depends_on": "eval:doc.si_status",
+			"insert_after": "si_label_next_attempt_at",
+		},
+		{
+			"fieldname": "si_tracking_timeline",
+			"fieldtype": "HTML",
+			"label": "Tracking Timeline",
+			"read_only": 1,
+			"insert_after": "si_tracking_section",
+		},
 	],
 	"Address": [
 		{

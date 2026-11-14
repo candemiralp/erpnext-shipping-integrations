@@ -1,0 +1,163 @@
+[
+	{
+		"code": "1",
+		"phase": "1",
+		"phase_description": "Collectie",
+		"description_nl": "Zending voorgemeld",
+		"description_en": "Shipment pre-alerted"
+	},
+	{
+		"code": "2",
+		"phase": "1",
+		"phase_description": "Collectie",
+		"description_nl": "Zending in ontvangst genomen",
+		"description_en": "Shipment accepted"
+	},
+	{
+		"code": "3",
+		"phase": "1",
+		"phase_description": "Collectie",
+		"description_nl": "Zending afgehaald",
+		"description_en": "Shipment collected"
+	},
+	{
+		"code": "4",
+		"phase": "1",
+		"phase_description": "Collectie",
+		"description_nl": "Zending niet afgehaald",
+		"description_en": "Shipment not collected"
+	},
+	{
+		"code": "13",
+		"phase": "1",
+		"phase_description": "Collectie",
+		"description_nl": "Voorgemeld: nog niet aangenomen",
+		"description_en": "Pre-alerted shipment"
+	},
+	{
+		"code": "14",
+		"phase": "1",
+		"phase_description": "Collectie",
+		"description_nl": "Voorgemeld: definitief niet aangenomen",
+		"description_en": "Shipment pre-alerted"
+	},
+	{
+		"code": "15",
+		"phase": "1",
+		"phase_description": "Collectie",
+		"description_nl": "Manco collectie",
+		"description_en": "Missing collection"
+	},
+	{
+		"code": "18",
+		"phase": "1",
+		"phase_description": "Collectie",
+		"description_nl": "Definitief manco",
+		"description_en": "Definitely missing"
+	},
+	{
+		"code": "19",
+		"phase": "1",
+		"phase_description": "Collectie",
+		"description_nl": "Zending afgekeurd",
+		"description_en": "Shipment rejected"
+	},
+	{
+		"code": "5",
+		"phase": "2",
+		"phase_description": "Sortering",
+		"description_nl": "Zending gesorteerd",
+		"description_en": "Shipment sorted"
+	},
+	{
+		"code": "6",
+		"phase": "2",
+		"phase_description": "Sortering",
+		"description_nl": "Zending niet gesorteerd",
+		"description_en": "Shipment not sorted"
+	},
+	{
+		"code": "16",
+		"phase": "2",
+		"phase_description": "Sortering",
+		"description_nl": "Manco sortering",
+		"description_en": "Missing in sorting"
+	},
+	{
+		"code": "21",
+		"phase": "2",
+		"phase_description": "Sortering",
+		"description_nl": "Zending in voorraad",
+		"description_en": "Shipment in storage"
+	},
+	{
+		"code": "7",
+		"phase": "3",
+		"phase_description": "Distributie",
+		"description_nl": "Zending in distributieproces",
+		"description_en": "Shipment out for delivery"
+	},
+	{
+		"code": "8",
+		"phase": "3",
+		"phase_description": "Distributie",
+		"description_nl": "Zending niet afgeleverd",
+		"description_en": "Shipment not delivered"
+	},
+	{
+		"code": "9",
+		"phase": "3",
+		"phase_description": "Distributie",
+		"description_nl": "Zending bij douane",
+		"description_en": "Shipment at customs"
+	},
+	{
+		"code": "17",
+		"phase": "3",
+		"phase_description": "Distributie",
+		"description_nl": "Manco distributie",
+		"description_en": "Missing in distribution"
+	},
+	{
+		"code": "20",
+		"phase": "3",
+		"phase_description": "Distributie",
+		"description_nl": "Zending in inklaringsproces",
+		"description_en": "Shipment in clearance process"
+	},
+	{
+		"code": "11",
+		"phase": "4",
+		"phase_description": "Afgeleverd",
+		"description_nl": "Zending afgeleverd",
+		"description_en": "Shipment delivered"
+	},
+	{
+		"code": "12",
+		"phase": "4",
+		"phase_description": "Afgeleverd",
+		"description_nl": "Zending beschikbaar op afhaallocatie",
+		"description_en": "Shipment at pick-up location"
+	},
+	{
+		"code": "22",
+		"phase": "4",
+		"phase_description": "Afgeleverd",
+		"description_nl": "Zending afgehaald van Postkantoor",
+		"description_en": "Shipment picked up from post office"
+	},
+	{
+		"code": "23",
+		"phase": "4",
+		"phase_description": "Afgeleverd",
+		"description_nl": "Afhaalopdracht gecollecteerd",
+		"description_en": "Parcel collected"
+	},
+	{
+		"code": "99",
+		"phase": "99",
+		"phase_description": "Niet van toepassing",
+		"description_nl": "Niet van toepassing",
+		"description_en": "Not applicable"
+	}
+]

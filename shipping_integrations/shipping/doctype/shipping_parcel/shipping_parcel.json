@@ -31,13 +31,16 @@
   "delivered_at",
   "next_poll_at",
   "poll_attempts",
+  "stalled",
   "print_section",
   "printed_at",
   "printed_by",
   "print_count",
   "column_break_print",
   "return_code",
-  "return_expires_on"
+  "return_expires_on",
+  "tracking_section",
+  "tracking_timeline"
  ],
  "fields": [
   {
@@ -211,6 +214,13 @@
    "read_only": 1
   },
   {
+   "fieldname": "stalled",
+   "fieldtype": "Check",
+   "label": "Stalled",
+   "description": "In transit without a new carrier event for 72 hours. Polling continues.",
+   "read_only": 1
+  },
+  {
    "fieldname": "print_section",
    "fieldtype": "Section Break",
    "label": "Printing and Returns"
@@ -249,11 +259,22 @@
    "fieldtype": "Date",
    "label": "Return Expires On",
    "read_only": 1
+  },
+  {
+   "fieldname": "tracking_section",
+   "fieldtype": "Section Break",
+   "label": "Tracking Events"
+  },
+  {
+   "fieldname": "tracking_timeline",
+   "fieldtype": "HTML",
+   "label": "Tracking Timeline",
+   "read_only": 1
   }
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-11-14 13:00:00.000000",
+ "modified": "2026-11-14 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Shipping",
  "name": "Shipping Parcel",

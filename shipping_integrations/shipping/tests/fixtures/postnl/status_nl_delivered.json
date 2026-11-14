@@ -1,0 +1,103 @@
+{
+	"CompleteStatus": {
+		"Shipment": {
+			"MainBarcode": "3SDEVC000000011",
+			"Barcode": "3SDEVC000000011",
+			"ShipmentAmount": "1",
+			"ShipmentCounter": "1",
+			"Customer": {
+				"CustomerCode": "DEVC",
+				"CustomerNumber": "11223344",
+				"Name": "Testaccount API PNP"
+			},
+			"ProductCode": "003085",
+			"ProductDescription": "Standard shipment",
+			"Reference": "SHIPMENT-00001",
+			"DeliveryDate": "2026-11-13",
+			"Event": [
+				{
+					"Code": "A01",
+					"Description": "Shipment expected, but not yet arrived at PostNL",
+					"DestinationLocationCode": "888888",
+					"LocationCode": "156789",
+					"RouteCode": "310",
+					"RouteNumber": "310 Utrecht",
+					"TimeStamp": "12-11-2026 17:02:11"
+				},
+				{
+					"Code": "B01",
+					"Description": "Shipment received by PostNL",
+					"DestinationLocationCode": "888888",
+					"LocationCode": "156789",
+					"RouteCode": "310",
+					"RouteNumber": "310 Utrecht",
+					"TimeStamp": "12-11-2026 19:45:30"
+				},
+				{
+					"Code": "J01",
+					"Description": "Shipment has been sorted",
+					"DestinationLocationCode": "888888",
+					"LocationCode": "156789",
+					"RouteCode": "310",
+					"RouteNumber": "310 Utrecht",
+					"TimeStamp": "13-11-2026 02:17:49"
+				},
+				{
+					"Code": "J05",
+					"Description": "Your shipment is on its way to the recipient",
+					"DestinationLocationCode": "888888",
+					"LocationCode": "156789",
+					"RouteCode": "310",
+					"RouteNumber": "310 Utrecht",
+					"TimeStamp": "13-11-2026 08:05:00"
+				},
+				{
+					"Code": "I01",
+					"Description": "Shipment delivered",
+					"DestinationLocationCode": "888888",
+					"LocationCode": "156789",
+					"RouteCode": "310",
+					"RouteNumber": "310 Utrecht",
+					"TimeStamp": "13-11-2026 13:41:27"
+				}
+			],
+			"Status": {
+				"TimeStamp": "13-11-2026 13:41:27",
+				"StatusCode": "11",
+				"StatusDescription": "Shipment delivered",
+				"PhaseCode": "4",
+				"PhaseDescription": "Delivered"
+			},
+			"OldStatus": [
+				{
+					"TimeStamp": "13-11-2026 08:05:00",
+					"StatusCode": "7",
+					"StatusDescription": "Shipment out for delivery",
+					"PhaseCode": "3",
+					"PhaseDescription": "Distribution"
+				},
+				{
+					"TimeStamp": "13-11-2026 02:17:49",
+					"StatusCode": "5",
+					"StatusDescription": "Shipment sorted",
+					"PhaseCode": "2",
+					"PhaseDescription": "Sorting"
+				},
+				{
+					"TimeStamp": "12-11-2026 19:45:30",
+					"StatusCode": "2",
+					"StatusDescription": "Shipment accepted",
+					"PhaseCode": "1",
+					"PhaseDescription": "Collection"
+				},
+				{
+					"TimeStamp": "12-11-2026 17:02:11",
+					"StatusCode": "1",
+					"StatusDescription": "Shipment pre-alerted",
+					"PhaseCode": "1",
+					"PhaseDescription": "Collection"
+				}
+			]
+		}
+	}
+}

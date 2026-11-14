@@ -1,0 +1,16 @@
+{
+	"CompleteStatus": {
+		"Shipment": {
+			"MainBarcode": "3SDEVC000000012",
+			"Barcode": "3SDEVC000000012",
+			"Reference": "SHIPMENT-00002",
+			"Status": {
+				"TimeStamp": "13-11-2026 03:10:00",
+				"StatusCode": "5",
+				"StatusDescription": "Shipment sorted",
+				"PhaseCode": "2",
+				"PhaseDescription": "Sorting"
+			}
+		}
+	}
+}

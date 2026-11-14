@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 from .enums import Direction, LabelFormat, ServiceLevel
 from .errors import CapabilityError
-from .model import AccountConfig, LabelResult, ShipmentRequest, TrackingEvent
+from .model import AccountConfig, LabelResult, Notice, ShipmentRequest, TrackingEvent
 
 if TYPE_CHECKING:
 	from ..http.auth import AuthStrategy, TokenCache
@@ -31,6 +31,7 @@ class CarrierAdapter(Protocol):
 	code: str  # "postnl", "external", later "dhl"
 	title: str | None  # display name (Shipment.carrier); None → code
 	capabilities: Capabilities
+	notices: list[Notice]  # non-fatal problems of the calls so far (unknown codes, skipped entries)
 
 	@classmethod
 	def make_auth(
@@ -82,6 +83,8 @@ class BaseAdapter:
 
 	def __init__(self, http: Any):
 		self.http = http
+		# Non-fatal problems of this adapter's calls; services log each once and clear the list.
+		self.notices: list[Notice] = []
 
 	@classmethod
 	def display_name(cls) -> str:

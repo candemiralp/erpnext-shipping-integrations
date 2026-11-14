@@ -824,3 +824,141 @@ core Shipment fields, how a new label is made for the same Delivery Notes, and h
 - Story 11 turns `label_voided` into a real outbox event.
 - Story 14's retention removes voided label files; until then they stay for the audit.
 - A carrier that adds `void` later (DHL, phase 2) gets carrier-side voids without core changes.
+
+---
+
+## ADR-014: Tracking: polling engine and PostNL status (story 09, 2026-11-14)
+
+**Context.** Story 09 asks for a carrier-neutral polling engine, plus PostNL tracking on **Shipping Status
+v4** only, verified against the current docs first (endpoints, batch size, "updated since", status codes),
+with a note on whether v2 has been phased out. The specs are in `docs/carriers/postnl/` (`SOURCES.md`).
+
+**Findings.**
+1. **There is no Shipping Status v4.**
+   - The portal bundle's v4 tree (`future-proof-api-s-v4/endpoints-v4/`) has barcode, confirm, labelling,
+     locations, return, shipment and timeframe, but no status API.
+   - Every likely v4 status path on the sandbox answers 404 (`/shipment/delivery/v4/status`,
+     `/shipment/v4/status`, …).
+   - PostNL BE's "updated APIs" page lists ShippingStatus v4 and Tracking Webhook v1 as "in development"
+     and says to keep using the current ShippingStatus API.
+   - The changelog announces no v2 phase-out. The latest relevant entry (2026-03-10) tells V4 users to
+     use v2's "Reference method" for auto-generated S10 barcodes.
+2. **Shippingstatus v2 is live** (`/shipment/v2/status/swagger.json`, API version V2) and uses the same
+   `apikey` header as v4. It has four methods:
+   - `GET /shipment/v2/status/barcode/{barcode}`: one barcode per call. `detail=true` adds
+     `OldStatus[]` and `Event[]`.
+   - `GET /shipment/v2/status/reference/{ref}`: needs customerCode and customerNumber.
+   - `GET /shipment/v2/status/{customernumber}/updatedshipments`: every status change of the customer
+     number in a window of at most 2 hours, up to 48 hours back.
+   - `GET /shipment/v2/status/signature/{barcode}`.
+   - There is **no batch-by-barcode call**.
+   - An unknown barcode is a 200 with `Warnings` (code 16, "{0} not found.").
+   - PostNL asks for "useful intervals, for relevant shipments only" and to stop polling after
+     not-found or errors.
+3. **Response.** `CompleteStatus.Shipment` has:
+   - `Status` and `OldStatus[]`, each with `TimeStamp` (`dd-mm-yyyy HH:MM:SS`, no offset: Amsterdam
+     time), `StatusCode`, `StatusDescription`, `PhaseCode` and `PhaseDescription`;
+   - `Event[]`, each with `Code` (e.g. `J01`), `Description`, `LocationCode` (a depot number) and
+     `TimeStamp`.
+4. **Codes.** 23 status codes (1–23 without 10, plus 99 "not applicable") in phases 1 Collectie,
+   2 Sortering, 3 Distributie and 4 Afgeleverd. About 290 event codes, each tied to one status code.
+   - Some events point at codes missing from the status list, e.g. H16 → "27, Retour Onbestelbaar".
+   - A parcel returned to the sender ends in status **11 "delivered"**, with event `J63` ("Return
+     shipment delivered"), `I07` or `X24`.
+5. **Partner barcode.** The status API has none. Parcel EU labels return `items[].partnerBarcode` in the
+   Shipment v4 response (`shipment-v4.json`), and it can still change while the parcel is in the
+   Netherlands.
+
+**Decision** (the user chose v2 by barcode).
+- **PostNL `tracking_pull = True` on Shippingstatus v2** (`carriers/postnl/tracking.py`).
+  - One `GET /status/barcode/{barcode}?detail=true&language=EN` per tracking number: `idempotent=True`,
+    retried by the client and throttled by the account's rate limiter.
+  - A 404 or a not-found warning yields no events for that barcode; the parcel is polled again later.
+    Auth, rate-limit, server and non-JSON errors fail the batch.
+  - Everything v2-specific stays in `carriers/postnl/`, so moving to v4 when it ships touches nothing else.
+- **Events come from the status codes** (`Status` + `OldStatus`), with raw code = the PostNL status
+  code. `POSTNL_STATUS_MAP` (`mapping.py`) covers all 23 codes:
+
+  | ParcelStatus | PostNL codes |
+  |---|---|
+  | PRE_ANNOUNCED | 1, 13 |
+  | HANDED_OVER | 2, 3, 23 |
+  | IN_TRANSIT | 5, 9, 20, 21 |
+  | OUT_FOR_DELIVERY | 7 |
+  | AVAILABLE_FOR_PICKUP | 12 |
+  | DELIVERED | 11, 22 |
+  | EXCEPTION | 4, 6, 8, 14–19 |
+  | ignored | 99 |
+
+- **Unknown codes.**
+  - Phase 2 (sorting) → IN_TRANSIT, as the only clearly in-transit phase. Any other phase → EXCEPTION.
+  - Each unknown code is reported once per 6h through `log_once("postnl_status", code)`.
+  - Nothing crashes on an unknown code.
+- **Returns to the sender.**
+  - Events `I07`, `J63` and `X24` become RETURNED_TO_SENDER events of their own (raw code = event code,
+    with the location code).
+  - Once a "going back to the sender" event has occurred (H01…H52, K43, X22, Y16…Y47; `RETURN_EVENTS`),
+    a later status 11/22 maps to RETURNED_TO_SENDER, not DELIVERED, so no false `delivered` event goes
+    out.
+  - For **return shipments** (story 12/13) a delivered return is a delivery to us; story 13 revisits
+    this.
+- **Timestamps.** PostNL's are read as Europe/Amsterdam (`zoneinfo`). Ingest stores them naive in the
+  system timezone (`services.tracking`, the one conversion point).
+- **Cross-border.** `ParcelLabel.partner_tracking_number` (new, optional) is filled from `partnerBarcode`
+  and stored on the parcel when the label is created. Tracking events may carry one too (webhooks,
+  other carriers), and the newest one wins.
+- **Adapter notices (contract addition).**
+  - Adapters are pure, so they can't log. `BaseAdapter.notices` collects `Notice(kind, key, message)`
+    for unknown codes and skipped malformed entries.
+  - The poller and the refresh call `log_once(kind, key)` for each one and clear the list.
+- **Dedupe key** = sha256 of carrier, tracking number, raw code and occurred_at. The time is normalised
+  to **UTC** ISO, so a poll and a webhook reporting the same event with different offsets collide.
+- **Engine** (`core/schedule.py`, `services/tracking.py`):
+  - `next_poll(status, labelled_at, now, attempts, *, max_days, voided)` follows the story's table.
+    - The 08:00–22:00 window applies to CREATED/PRE_ANNOUNCED.
+    - `attempts > 0` gives the failure back-off (30 min × attempts, at most 4h).
+    - `labelled_at` is the parcel's creation.
+    - The story's `last_event_at` argument was dropped: nothing in the table uses it.
+  - `is_stalled`: HANDED_OVER/IN_TRANSIT/OUT_FOR_DELIVERY without an event for 72h. It only sets the
+    `stalled` flag.
+  - Ingest:
+    - Locks the Shipment, then the parcel (the label and void lock order), in one savepoint.
+    - Applies events in time order through `status.apply_event`.
+    - Stores events dated more than 24h ahead, with a `log_once` warning, but they don't change the
+      status.
+    - Sets `last_event_at` to the newest stored non-future event, even one that changes nothing, so
+      "stalled" means "no news".
+    - Emits one outbox event per status change (`handed_over` … `returned_to_sender`).
+    - Sets Shipment `si_status` with `db_set` and writes nothing else on the Shipment: core
+      `tracking_status` stays unwritten (ADR-002), and so does core `status`, which stays Booked.
+  - Poller:
+    - Scheduler every 15 min → `poll_due` (`job_id="si_tracking_poll"`, deduplicated, `long` queue).
+    - Selects parcels by: `next_poll_at` due, not voided, not final, a tracking number, a submitted
+      Shipment, a Carrier Account that is enabled with `tracking_enabled`, an adapter with
+      `tracking_pull`, and the parcel's carrier matching the account's.
+    - Groups them by account into batches of `tracking_batch_size` and commits after each parcel.
+  - First poll: set when the labels are stored (LABELLED). A patch schedules parcels labelled before
+    this story.
+- **Toggles.** Shipping Settings `tracking_enabled` (default **off**) gates the poller and the manual
+  refresh. The Carrier Account's existing `tracking_enabled` (default on) lets one account opt out.
+- **Manual refresh** (`refresh_tracking`): Shipping User or Manager, with read permission on the parcel
+  or Shipment. At most once per 5 minutes per parcel (Redis `SET NX EX 300`); a parcel inside the
+  window is skipped and the user is told. It runs synchronously: a button isn't a save, and the user
+  wants the answer. Carrier errors become the translated Test-connection messages.
+
+**Not used (follow-ups).**
+- `updatedshipments` would save calls: one per 15-minute window instead of one per parcel. But it
+  needs a per-account cursor and a new adapter method, and with 48h history a missed window loses
+  data. Revisit if call volume becomes a problem.
+- The by-reference lookup for auto-generated S10 barcodes: every phase 1 parcel carries a reserved 3S
+  barcode (ADR-008), which the barcode method supports.
+- Move to Shipping Status v4 / Tracking Webhook v1 when PostNL publishes them (story 10 depends on the
+  webhook).
+
+**Consequences.**
+- The acceptance criterion "sandbox parcels move through statuses" needs a sandbox key with Shippingstatus
+  access. The fixtures are derived from the spec (`SOURCES.md`), as in story 06.
+- Polling cost is one PostNL call per due parcel. With the table's intervals, an in-transit parcel costs
+  about 12 calls a day.
+- Story 10 calls `tracking.ingest(parcel, events, "webhook")`. Story 11 replaces the `emit` no-op.
+  Story 14 reports `stalled` parcels.

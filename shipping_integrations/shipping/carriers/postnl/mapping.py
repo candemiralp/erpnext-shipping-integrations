@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Any
 
-from ...core.enums import Environment
+from ...core.enums import Environment, ParcelStatus
 from ...core.errors import CapabilityError, CarrierServerError
 from ...core.model import AccountConfig, Address, LabelResult, ParcelLabel, ShipmentRequest
 
@@ -21,6 +21,7 @@ BASE_URLS = {
 }
 SHIPMENT_PATH = "/shipment/delivery/v4/labelconfirm"
 BARCODE_PATH = "/shipment/delivery/v4/barcode"
+STATUS_PATH = "/shipment/v2/status/barcode/{barcode}"  # Shippingstatus v2: v4 doesn't exist yet (ADR-014)
 TRACK_AND_TRACE_URL = "https://jouw.postnl.nl/track-and-trace/{barcode}-{country}-{postcode}"
 
 ORIGIN = "NL"
@@ -30,6 +31,63 @@ DESTINATIONS = DOMESTIC | EU
 MAX_WEIGHT_KG = Decimal("31.5")
 MAX_ITEMS = 50
 LABEL_SETTINGS = {"outputType": "pdf", "pageOrientation": "portrait", "resolution": "200"}
+
+
+P = ParcelStatus
+
+# PostNL's T&T status codes (`docs/carriers/postnl/shippingstatus-v2-tt-status-codes.md`), all of them.
+POSTNL_STATUS_MAP: dict[str, ParcelStatus] = {
+	# 1, Collectie
+	"1": P.PRE_ANNOUNCED,  # Shipment pre-alerted
+	"13": P.PRE_ANNOUNCED,  # Pre-alerted, not yet accepted
+	"2": P.HANDED_OVER,  # Shipment accepted
+	"3": P.HANDED_OVER,  # Shipment collected
+	"4": P.EXCEPTION,  # Shipment not collected
+	"14": P.EXCEPTION,  # Pre-alerted, definitely not accepted
+	"15": P.EXCEPTION,  # Missing collection
+	"18": P.EXCEPTION,  # Definitely missing
+	"19": P.EXCEPTION,  # Shipment rejected
+	# 2, Sortering
+	"5": P.IN_TRANSIT,  # Shipment sorted
+	"6": P.EXCEPTION,  # Shipment not sorted
+	"16": P.EXCEPTION,  # Missing in sorting
+	"21": P.IN_TRANSIT,  # Shipment in storage
+	# 3, Distributie
+	"7": P.OUT_FOR_DELIVERY,  # Shipment out for delivery
+	"8": P.EXCEPTION,  # Shipment not delivered
+	"9": P.IN_TRANSIT,  # Shipment at customs
+	"17": P.EXCEPTION,  # Missing in distribution
+	"20": P.IN_TRANSIT,  # Shipment in clearance process
+	# 4, Afgeleverd
+	"11": P.DELIVERED,  # Shipment delivered
+	"12": P.AVAILABLE_FOR_PICKUP,  # Shipment at pick-up location
+	"22": P.DELIVERED,  # Shipment picked up from post office
+	"23": P.HANDED_OVER,  # Pick-up order collected (from the sender)
+}
+IGNORED_STATUS_CODES = frozenset({"99"})  # "Not applicable"
+# Unknown codes: only the sorting phase is clearly in transit; anything else needs a look.
+IN_TRANSIT_PHASES = frozenset({"2"})
+
+# Events whose status code says "delivered" although the parcel came back to the sender.
+RETURNED_EVENTS = frozenset({"I07", "J63", "X24"})
+# Events that start the way back to the sender: a "delivered" status after one is the return.
+RETURN_EVENTS = RETURNED_EVENTS | frozenset(
+	{
+		"H01", "H02", "H03", "H04", "H05", "H07", "H08", "H09", "H10", "H12", "H15", "H16", "H17",
+		"H18", "H20", "H22", "H24", "H35", "H38", "H51", "H52", "K43", "X22", "Y16", "Y18", "Y19",
+		"Y20", "Y21", "Y40", "Y47",
+	}
+)  # fmt: skip
+
+
+def parcel_status(code: str, phase: str | None) -> tuple[ParcelStatus | None, bool]:
+	"""(canonical status, known) for a PostNL status code. None: the code says nothing (99).
+	An unknown code is IN_TRANSIT only in the sorting phase, otherwise EXCEPTION."""
+	if code in IGNORED_STATUS_CODES:
+		return None, True
+	if code in POSTNL_STATUS_MAP:
+		return POSTNL_STATUS_MAP[code], True
+	return (P.IN_TRANSIT if phase in IN_TRANSIT_PHASES else P.EXCEPTION), False
 
 
 @dataclass(frozen=True)
@@ -304,6 +362,7 @@ def _parcel_label(index: int, item: dict, request: ShipmentRequest) -> ParcelLab
 		label_format=request.label_format,
 		carrier_label_id=None,
 		tracking_url=None,
+		partner_tracking_number=item.get("partnerBarcode") or None,  # Parcel EU (DE)
 	)
 
 

@@ -1,0 +1,43 @@
+{
+	"CompleteStatus": {
+		"Shipment": {
+			"MainBarcode": "3SDEVC000000014",
+			"Barcode": "3SDEVC000000014",
+			"ShipmentAmount": "1",
+			"ShipmentCounter": "1",
+			"Customer": {
+				"CustomerCode": "DEVC",
+				"CustomerNumber": "11223344",
+				"Name": "Testaccount API PNP"
+			},
+			"ProductCode": "003085",
+			"ProductDescription": "Standard shipment",
+			"Reference": "SHIPMENT-00001",
+			"DeliveryDate": "2026-11-13",
+			"Event": [],
+			"Status": {
+				"TimeStamp": "13-11-2026 12:00:00",
+				"StatusCode": "27",
+				"StatusDescription": "Return undeliverable",
+				"PhaseCode": "3",
+				"PhaseDescription": "Distribution"
+			},
+			"OldStatus": [
+				{
+					"TimeStamp": "13-11-2026 01:00:00",
+					"StatusCode": "24",
+					"StatusDescription": "Shipment sorted again",
+					"PhaseCode": "2",
+					"PhaseDescription": "Sorting"
+				},
+				{
+					"TimeStamp": "12-11-2026 17:00:00",
+					"StatusCode": "1",
+					"StatusDescription": "Shipment pre-alerted",
+					"PhaseCode": "1",
+					"PhaseDescription": "Collection"
+				}
+			]
+		}
+	}
+}

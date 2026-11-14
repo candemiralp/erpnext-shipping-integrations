@@ -1,0 +1,76 @@
+{
+	"CompleteStatus": {
+		"Shipment": {
+			"MainBarcode": "3SDEVC000000013",
+			"Barcode": "3SDEVC000000013",
+			"ShipmentAmount": "1",
+			"ShipmentCounter": "1",
+			"Customer": {
+				"CustomerCode": "DEVC",
+				"CustomerNumber": "11223344",
+				"Name": "Testaccount API PNP"
+			},
+			"ProductCode": "003085",
+			"ProductDescription": "Standard shipment",
+			"Reference": "SHIPMENT-00001",
+			"DeliveryDate": "2026-11-13",
+			"Event": [
+				{
+					"Code": "H01",
+					"Description": "Refused at delivery; return shipment to sender",
+					"DestinationLocationCode": "888888",
+					"LocationCode": "156789",
+					"RouteCode": "310",
+					"RouteNumber": "310 Utrecht",
+					"TimeStamp": "11-11-2026 14:12:00"
+				},
+				{
+					"Code": "J63",
+					"Description": "Return shipment delivered",
+					"DestinationLocationCode": "888888",
+					"LocationCode": "123456",
+					"RouteCode": "310",
+					"RouteNumber": "310 Utrecht",
+					"TimeStamp": "13-11-2026 10:20:00"
+				}
+			],
+			"Status": {
+				"TimeStamp": "13-11-2026 10:20:00",
+				"StatusCode": "11",
+				"StatusDescription": "Shipment delivered",
+				"PhaseCode": "4",
+				"PhaseDescription": "Delivered"
+			},
+			"OldStatus": [
+				{
+					"TimeStamp": "11-11-2026 14:12:00",
+					"StatusCode": "8",
+					"StatusDescription": "Shipment not delivered",
+					"PhaseCode": "3",
+					"PhaseDescription": "Distribution"
+				},
+				{
+					"TimeStamp": "11-11-2026 09:30:00",
+					"StatusCode": "7",
+					"StatusDescription": "Shipment out for delivery",
+					"PhaseCode": "3",
+					"PhaseDescription": "Distribution"
+				},
+				{
+					"TimeStamp": "10-11-2026 19:00:00",
+					"StatusCode": "2",
+					"StatusDescription": "Shipment accepted",
+					"PhaseCode": "1",
+					"PhaseDescription": "Collection"
+				},
+				{
+					"TimeStamp": "10-11-2026 16:00:00",
+					"StatusCode": "1",
+					"StatusDescription": "Shipment pre-alerted",
+					"PhaseCode": "1",
+					"PhaseDescription": "Collection"
+				}
+			]
+		}
+	}
+}

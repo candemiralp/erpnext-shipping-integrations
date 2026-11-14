@@ -30,6 +30,7 @@ frappe.ui.form.on("Shipment", {
 		watch_label_job(frm);
 		if (frm.doc.docstatus === 1) {
 			show_labels(frm);
+			add_tracking(frm);
 		}
 		if (frm.doc.docstatus !== 1 || !frm.has_perm("write")) {
 			return;
@@ -81,6 +82,25 @@ frappe.ui.form.on("Shipment", {
 		}
 	},
 });
+
+// --- Tracking (story 09)
+
+function add_tracking(frm) {
+	if (!frm.doc.si_status) {
+		return; // no parcel has a status yet
+	}
+	shipping_integrations.show_tracking(frm, "si_tracking_timeline", { shipment: frm.doc.name });
+	const shipping_role =
+		frappe.user.has_role("Shipping User") || frappe.user.has_role("Shipping Manager");
+	if (frm.doc.si_label_status === "LABELLED" && shipping_role) {
+		frm.add_custom_button(__("Refresh tracking"), () =>
+			shipping_integrations.refresh_tracking(
+				{ shipment: frm.doc.name },
+				{ after: () => frm.reload_doc() }
+			)
+		);
+	}
+}
 
 // --- Void and duplicate (story 08)
 
