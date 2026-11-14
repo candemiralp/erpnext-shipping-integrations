@@ -244,6 +244,30 @@ ERPNext must already be on the bench.
   its parcels, then delete the Shipment. Deleting doesn't cancel anything at the carrier.
   **Open label** on the parcel shows its label PDF. That only views the label; printing is recorded
   through print runs.
+- **Shipping from the Delivery Note** (story 06a). The normal flow is Delivery Note → **Ship with
+  carrier** → the Shipment shows its label → **Print labels**.
+  - **Ship with carrier** (submitted Delivery Note). Choose the Carrier Account and service (defaults
+    from Shipping Settings), the number of boxes and the weight per box (pre-filled from the items'
+    weight in kg). It creates and submits the Shipment, requests the label, and opens the Shipment.
+    - When something is missing (e.g. an address that can't be split), the Shipment stays a draft and
+      lists every problem. Nothing is sent to the carrier.
+    - Clicking again never creates a second Shipment.
+  - On the **Shipment**:
+    - While the label is created, it says *Creating label…* and updates by itself.
+    - When the label failed, the reason is shown at the top.
+    - The **Labels** section lists each parcel: tracking link, status, printed or not, and **Open label**.
+    - **Print labels** prints the unprinted labels as one PDF (a print run). Afterwards, confirm with
+      **Mark as printed**.
+    - **Connections** list the parcels.
+  - **No shipment needed** (Delivery Note → Shipping) marks a note that leaves without a carrier label
+    (pickup, own delivery). **Shipment needed after all** undoes it.
+  - **Delivery Notes to Ship** (report, Shipping roles) is the shipping desk. It shows every submitted
+    Delivery Note with its shipping status. The default filter **To do** hides printed and not-required
+    notes.
+    - Row buttons: **Ship**, **Print** and **Open**.
+    - Tick rows, then use **Ship selected** (each with its item weight; problems are listed per note),
+      **Print selected** (one PDF for all), or **No shipment needed**.
+  - Users need read access to Delivery Notes (e.g. Stock User) next to their Shipping role.
 - **Print runs** (Shipping User and Manager). Many labels merged into one PDF, so a whole batch prints
   in one dialog on the thermal printer, and each parcel records when it was printed and by whom.
   - **Start a run**: in the Shipment list, select Shipments and use **Actions → Create print run**

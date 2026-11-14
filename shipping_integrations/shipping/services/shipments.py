@@ -46,3 +46,18 @@ def get_defaults() -> dict:
 		"si_carrier_account": settings.default_account,
 		"si_service_level": settings.default_service_level,
 	}
+
+
+def dashboard(data=None) -> dict:
+	"""The Shipment's Connections: its Shipping Parcels (story 06a). ERPNext's Shipment has none."""
+	data = frappe._dict(data or {})
+	data.transactions = list(data.get("transactions") or [])
+	if data.get("fieldname") and data.fieldname != "shipment":
+		data.non_standard_fieldnames = {
+			**(data.get("non_standard_fieldnames") or {}),
+			"Shipping Parcel": "shipment",
+		}
+	else:
+		data.fieldname = "shipment"
+	data.transactions.append({"label": _("Shipping"), "items": ["Shipping Parcel"]})
+	return data

@@ -77,6 +77,11 @@ def request_labels(shipment: str) -> None:
 	_enqueue(process_labels, shipment)
 
 
+def label_refusal(shipment: str) -> str | None:
+	"""Why no label can be requested for `shipment` now (a translated message), or None."""
+	return _refusal(shipment)
+
+
 def create_shipment_from_delivery_note(
 	delivery_note: str,
 	*,

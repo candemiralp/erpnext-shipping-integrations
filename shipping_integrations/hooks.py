@@ -27,6 +27,9 @@ required_apps = ["erpnext"]
 # include js, css files in header of desk.html
 # app_include_css = "/assets/shipping_integrations/css/shipping_integrations.css"
 # app_include_js = "/assets/shipping_integrations/js/shipping_integrations.js"
+# The label flow's shared dialogs (story 06a), used by forms and the shipping desk report. A bundle,
+# so `bench build` gives it a content-hashed URL and browsers never keep a stale copy.
+app_include_js = ["shipping_ui.bundle.js"]
 
 # include js, css files in header of web template
 # web_include_css = "/assets/shipping_integrations/css/shipping_integrations.css"
@@ -43,7 +46,11 @@ required_apps = ["erpnext"]
 # page_js = {"page" : "public/js/file.js"}
 
 # include js in doctype views
-doctype_js = {"Shipment": "public/js/shipment.js", "Address": "public/js/address.js"}
+doctype_js = {
+	"Shipment": "public/js/shipment.js",
+	"Address": "public/js/address.js",
+	"Delivery Note": "public/js/delivery_note.js",
+}
 doctype_list_js = {"Shipment": "public/js/shipment_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
@@ -225,6 +232,9 @@ scheduler_events = {
 # override_doctype_dashboards = {
 # 	"Task": "shipping_integrations.task.get_dashboard_data"
 # }
+override_doctype_dashboards = {
+	"Shipment": "shipping_integrations.shipping.services.shipments.dashboard",
+}
 
 # exempt linked doctypes from being automatically cancelled
 #

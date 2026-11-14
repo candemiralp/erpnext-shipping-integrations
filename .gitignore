@@ -5,3 +5,5 @@
 tags
 node_modules
 __pycache__
+# Build output of `bench build` (bundles get content-hashed names there)
+shipping_integrations/public/dist/
