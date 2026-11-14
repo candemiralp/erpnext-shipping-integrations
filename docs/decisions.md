@@ -983,3 +983,65 @@ read. The real responses differ from the docs:
   about 12 calls a day.
 - Story 10 calls `tracking.ingest(parcel, events, "webhook")`. Story 11 replaces the `emit` no-op.
   Story 14 reports `stalled` parcels.
+
+## ADR-015: Tracking webhooks: PostNL Tracking Webhook v1 not available, story 10 paused (story 10, 2026-11-14)
+
+**Context.** Story 10 asks for a carrier-neutral webhook receiver plus a PostNL implementation on
+**Tracking Webhook v1**. Before coding, it asks to verify whether the webhook is live and enabled, how a
+subscription is registered, the payload format and how it authenticates. Its rule: a carrier webhook
+that can't be authenticated stays disabled. Overview §6 item 3 asks the same of PostNL.
+
+**Findings (checked 2026-11-14).**
+1. **The developer portal documents no webhook.** The portal still serves the docs bundle
+   `2026-04-11-portal.zip`, with the same sha256 `2b2de633…bc16` as in `docs/carriers/postnl/SOURCES.md`.
+   Its v2 pages are dated 2026-11-04. Not one of its 1221 files documents a webhook; the only match is
+   generic OpenAPI tooling text. The bundle has no ShippingStatus v4 either (ADR-014).
+2. **The changelog** (https://developer.postnl.nl/operational-status/changelog/, entries up to
+   29-09-2026) announces neither Tracking Webhook v1 nor ShippingStatus v4.
+3. **The API landscape page** (https://developer.postnl.nl/integration-with-postnl/api-overview/api-landscape/)
+   mentions only the "current Notification Platform and webhooks". It gives no version, registration
+   steps or authentication.
+4. **PostNL's Q&A "Renewed APIs and IT integrations"** (19-03-2026,
+   https://www.postnl.nl/api/assets/blt43aa441bfc1e29f2/bltc95e471d26d81c25/69bbd1ec6489cb823a37ddcc/questions-and-answers-renewed-apis-and-it-integrations-eng-19032026.pdf):
+   - §1.4: "The Track & Trace APIs will follow at the end of this year."
+   - §1.8: "The new track & trace solutions are still in development. The migration is expected to take
+     place towards the end of 2026."
+   - The webhook is push ("You subscribe once and then receive updates automatically"). It goes with
+     ShippingStatus API v4 (pull).
+   - Both carry a new model of **about 25 statuses** (e.g. `READY_FOR_HANDOVER`) instead of the 200+ scan
+     codes, and the APIs move to OAuth 2.0.
+   - The Q&A says nothing about the payload, the subscription API or how the webhook authenticates.
+5. **Sandbox.** Likely webhook paths (`/shipment/v1/webhook`, `/tracking/v1/webhook`, …) answer 404.
+
+**Decision** (the user chose to pause the story).
+- **No code for story 10 yet.** It can't be verified, and the story's rule keeps an unauthenticated
+  push channel off.
+  - PostNL keeps `tracking_push = False`.
+  - Polling (ADR-014) stays the only tracking path.
+  - The app has no `allow_guest` endpoint.
+- Overview §6 item 3 (webhook availability and authentication) stays open.
+- Story 11 depends on 05 and 09, not on 10, so it can go ahead.
+
+**Consequences.**
+- The acceptance "a sandbox status change appears within a minute" through the webhook can't be met
+  yet. The fallback part already holds: every status change arrives through polling.
+- The webhook (and ShippingStatus v4) will probably use the new ~25-status vocabulary, not the v2 status
+  codes. `POSTNL_STATUS_MAP` will then need a second map in `carriers/postnl/`.
+- **Resume** when PostNL publishes the Tracking Webhook v1 docs (a new portal bundle hash or a changelog
+  entry), or when the account manager confirms availability and the authentication.
+
+**Design notes for the resumption** (found while reviewing the code for this story):
+- Read the token from `frappe.request.args`, not from `form_dict`: Frappe merges a JSON body into
+  `form_dict`, so a body key `account` would override the query parameter.
+- Return a werkzeug `Response(status=…)` for the empty-body 404/401/413: `frappe.handler.handle` passes a
+  `Response` through unchanged. Frappe's own 429 from `rate_limit` has a body, but it echoes no input.
+- `tracking.ingest` already resets `next_poll_at` to the schedule's value, so a webhook event pushes the
+  next poll back without extra code.
+- Look parcels up by `tracking_key` (`<carrier>:<number>`), only those of a Shipment on the token's
+  Carrier Account, and skip voided parcels, so one account's token can't touch another's parcels.
+- Add a Carrier Account toggle `webhook_enabled` (default off), allowed only when the adapter has
+  `tracking_push`.
+- Replay checks need the event time, which only the carrier knows. Add
+  `webhook_timestamp(headers, body) -> datetime | None` to the contract (default None).
+- To test "no DB writes in the request", assert `frappe.db.transaction_writes` is unchanged.
+- The contract suite already exercises `verify_webhook`/`parse_webhook` for adapters with `tracking_push`.
