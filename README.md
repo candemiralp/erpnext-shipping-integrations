@@ -139,7 +139,8 @@ ERPNext must already be on the bench.
   successful non-GET call, and with **Debug Logging** also every successful GET. Request and
   response are redacted (credentials, tokens and keys become `***`), label bytes are
   replaced with `<binary N bytes>`, and bodies are cut at 64 KB. Rows older than **Log
-  Retention (Days)** (default 90) are deleted daily.
+  Retention (Days)** (default 90) are deleted daily. A Shipping Manager can also delete rows by
+  hand (e.g. sandbox test noise); a deleted row is gone for good, so keep failures you still need.
 
 - **Shipment** (Shipping User and Manager). A collapsible **Shipping Integrations** section adds
   the Carrier Account, Service Level and Options (a JSON list, e.g. `["SIGNATURE"]`), plus read-only

@@ -631,3 +631,17 @@ cancelled Shipments couldn't be removed. A Shipment can't be deleted while parce
 
 **Consequences.** Cleanup order: cancel the Shipment, delete its parcels, delete the Shipment. Deleting
 never cancels or voids anything at the carrier (story 08).
+
+---
+
+## ADR-010: Deleting Shipping Log rows (2026-11-14)
+
+**Context.** Shipping Log was read-only in the desk (ADR-005), so only the daily retention job removed
+rows. Testing against the sandbox leaves rows a manager wants to clear by hand.
+
+**Decision.** **Shipping Manager** gets `delete` on Shipping Log; nobody else can read the log anyway.
+There's no guard: no workflow reads old rows back, and `log_once` keeps its 6-hour window in Redis,
+not in the log. Rows still can't be created or edited in the desk.
+
+**Consequences.** A deleted row is gone for good: the redacted request/response of that call can't be
+recovered. The retention job is unchanged.
