@@ -167,9 +167,13 @@ class TestPermissions(FrappeTestCase):
 		for user in (SHIPPING_USER, SHIPPING_MANAGER):
 			with self.subTest(user=user):
 				self.assertTrue(frappe.has_permission("Shipping Parcel", "read", user=user))
-				for ptype in ("write", "create", "delete"):
+				for ptype in ("write", "create"):
 					self.assertFalse(frappe.has_permission("Shipping Parcel", ptype, user=user))
 		self.assertTrue(frappe.get_meta("Shipping Parcel").in_create)
+
+	def test_only_the_manager_deletes_shipping_parcels(self):
+		self.assertFalse(frappe.has_permission("Shipping Parcel", "delete", user=SHIPPING_USER))
+		self.assertTrue(frappe.has_permission("Shipping Parcel", "delete", user=SHIPPING_MANAGER))
 
 	def test_shipping_user_can_pick_but_not_read_carrier_accounts(self):
 		self.assertTrue(frappe.has_permission("Carrier Account", "select", user=SHIPPING_USER))
@@ -208,6 +212,28 @@ class TestShippingParcel(RequestTestCase):
 			self.parcel(weight_kg=0)
 		with self.assertRaisesRegex(frappe.ValidationError, "Parcel Index"):
 			self.parcel(parcel_index=0)
+
+	def test_delete_without_tracking_number(self):
+		parcel = self.parcel()
+		parcel.delete(ignore_permissions=True)
+		self.assertFalse(frappe.db.exists("Shipping Parcel", parcel.name))
+
+	def test_delete_is_refused_while_the_shipment_is_active(self):
+		for values in (
+			{"carrier": "fake", "tracking_number": "3SDEL1"},
+			{"label_file": "/private/files/x.pdf"},
+		):
+			with self.subTest(values=values):
+				parcel = self.parcel(**values)
+				with self.assertRaisesRegex(frappe.ValidationError, "after the Shipment is cancelled"):
+					parcel.delete(ignore_permissions=True)
+				self.assertTrue(frappe.db.exists("Shipping Parcel", parcel.name))
+
+	def test_delete_after_the_shipment_is_cancelled(self):
+		parcel = self.parcel(carrier="fake", tracking_number="3SDEL2")
+		frappe.db.set_value("Shipment", parcel.shipment, "docstatus", 2)
+		parcel.delete(ignore_permissions=True)
+		self.assertFalse(frappe.db.exists("Shipping Parcel", parcel.name))
 
 
 class TestSelectOptions(FrappeTestCase):

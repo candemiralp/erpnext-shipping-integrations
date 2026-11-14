@@ -41,6 +41,10 @@ class TestPermissions(FrappeTestCase):
 			with self.subTest(ptype=ptype):
 				self.assertFalse(frappe.has_permission("Shipping Log", ptype, user=SHIPPING_MANAGER))
 
+	def test_only_the_manager_deletes_shipping_logs(self):
+		self.assertTrue(frappe.has_permission("Shipping Log", "delete", user=SHIPPING_MANAGER))
+		self.assertFalse(frappe.has_permission("Shipping Log", "delete", user=SHIPPING_USER))
+
 	def test_carrier_options_need_account_access(self):
 		frappe.set_user(SHIPPING_USER)
 		with self.assertRaises(frappe.PermissionError):

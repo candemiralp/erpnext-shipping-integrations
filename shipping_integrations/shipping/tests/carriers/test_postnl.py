@@ -1,0 +1,625 @@
+"""The PostNL adapter: contract suite, request mapping, label decoding and error parsing.
+
+HTTP goes through a real `CarrierHttpClient` over a scripted session that returns the fixtures in
+`tests/fixtures/postnl/` (derived from the v4 specs, see `docs/carriers/postnl/SOURCES.md`).
+"""
+
+import dataclasses
+import json
+import unittest
+from decimal import Decimal
+from pathlib import Path
+
+from shipping_integrations.shipping.carriers.postnl import mapping
+from shipping_integrations.shipping.carriers.postnl.adapter import PostNLAdapter
+from shipping_integrations.shipping.core.enums import Direction, Environment, ServiceLevel
+from shipping_integrations.shipping.core.errors import (
+	CapabilityError,
+	CarrierAuthError,
+	CarrierRateLimitError,
+	CarrierServerError,
+	CarrierValidationError,
+)
+from shipping_integrations.shipping.core.testing import factories
+from shipping_integrations.shipping.core.testing.contract import AdapterContractTests
+from shipping_integrations.shipping.http.client import CarrierHttpClient
+from shipping_integrations.shipping.tests.fakes import FakeSession, response
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "postnl"
+API_KEY = "pnl-key-7f3a9c2e5b1d"
+SANDBOX = "https://api-sandbox.postnl.nl"
+S = ServiceLevel
+
+PRODUCT_ROWS = {
+	("NL", S.STANDARD): "standard",
+	("NL", S.SIGNATURE): "signature",
+	("NL", S.NO_NEIGHBOUR): "stated_address_only",
+	("NL", S.AGE_CHECK_18): "age_check_18",
+	("NL", S.INSURED): "insured",
+	("BE", S.STANDARD): "standard",
+	("BE", S.SIGNATURE): "signature",
+	("BE", S.NO_NEIGHBOUR): "stated_address_only",
+	("BE", S.INSURED): "insured",
+	("DE", S.STANDARD): "eu_track_trace",
+	("DE", S.INSURED): "eu_insured_plus",
+}
+BE_RECEIVER = {
+	"name": "Marie Peeters",
+	"street": "Rue Royale",
+	"house_number": "12",
+	"house_number_addition": "bus 3",
+	"postal_code": "1000",
+	"city": "Bruxelles",
+	"country": "BE",
+	"email": "marie@example.be",
+}
+DE_RECEIVER = {
+	"name": "Max Mustermann",
+	"street": "Hauptstraße",
+	"house_number": "5",
+	"postal_code": "10115",
+	"city": "Berlin",
+	"country": "DE",
+	"email": "max@example.de",
+}
+
+
+def fixture(name: str) -> dict:
+	return json.loads((FIXTURES / f"{name}.json").read_text())
+
+
+def make_account(rows=None, **overrides):
+	rows = PRODUCT_ROWS if rows is None else rows
+	values = {
+		"carrier": "postnl",
+		"credentials": {"api_key": API_KEY},
+		"customer_codes": {"customer_code": "DEVC", "customer_number": "11223344"},
+		"product_map": {
+			(Direction.OUTBOUND, country, service): code for (country, service), code in rows.items()
+		},
+	}
+	return factories.make_account(**{**values, **overrides})
+
+
+def make_request(receiver=None, **overrides):
+	if receiver is not None:
+		overrides["receiver"] = factories.make_address(**receiver)
+	return factories.make_request(**overrides)
+
+
+def make_adapter(*outcomes, account=None):
+	"""The adapter over a session that answers with `outcomes` (fixture names, responses or errors)."""
+	account = account or make_account()
+	session = FakeSession(*(response(200, fixture(o)) if isinstance(o, str) else o for o in outcomes))
+	client = CarrierHttpClient(
+		session,
+		auth=PostNLAdapter.make_auth(account, cache=None, session=session),
+		parse_error=PostNLAdapter.parse_error,
+		secrets=[API_KEY],
+		sleep=lambda seconds: None,
+	)
+	return PostNLAdapter(client), session
+
+
+def error(status: int, name: str):
+	return response(status, fixture(name))
+
+
+class _PostNLContract(AdapterContractTests):
+	label_fixture = "labelconfirm_nl_multi"
+	receiver = None
+	parcel_count = 2
+
+	def make_adapter(self):
+		return make_adapter(self.label_fixture)[0]
+
+	def make_account(self):
+		return make_account()
+
+	def make_request(self):
+		return make_request(self.receiver, parcel_count=self.parcel_count)
+
+	def failing_calls(self, adapter, account):
+		unauthorized, _session = make_adapter(error(401, "error_401"), error(401, "error_401"))
+		rejected, _session = make_adapter(error(400, "error_400_validation"))
+		return [
+			lambda: unauthorized.create_labels(account, self.request),
+			lambda: rejected.create_labels(account, self.request),
+		]
+
+
+class TestPostNLContractNL(_PostNLContract, unittest.TestCase):
+	pass
+
+
+class TestPostNLContractBE(_PostNLContract, unittest.TestCase):
+	label_fixture = "labelconfirm_be"
+	receiver = BE_RECEIVER
+	parcel_count = 1
+
+
+class TestPostNLContractDE(_PostNLContract, unittest.TestCase):
+	label_fixture = "labelconfirm_de"
+	receiver = DE_RECEIVER
+	parcel_count = 1
+
+
+class TestShipmentMapping(unittest.TestCase):
+	def setUp(self):
+		self.account = make_account()
+
+	def body(self, request=None, account=None):
+		return mapping.to_postnl_shipment(request or make_request(), account or self.account)
+
+	def test_nl_body(self):
+		body = self.body()
+		self.assertEqual(
+			body["sender"],
+			{
+				"customerNumber": "11223344",
+				"customerCode": "DEVC",
+				"address": {
+					"street": "Industrieweg",
+					"houseNumber": "10",
+					"postalCode": "3542AD",
+					"city": "Utrecht",
+					"countryIso": "NL",
+					"companyName": "Magnatlas B.V.",
+				},
+				"contact": {"email": "jan@example.com"},
+			},
+		)
+		self.assertEqual(
+			body["receiver"],
+			{
+				"address": {
+					"street": "Damrak",
+					"houseNumber": "1",
+					"postalCode": "1012LG",
+					"city": "Amsterdam",
+					"countryIso": "NL",
+				},
+				"contact": {"lastName": "Jan Jansen", "email": "jan@example.com"},
+			},
+		)
+		self.assertEqual(body["shipmentType"], "parcel")
+		self.assertEqual(
+			body["labelSettings"], {"outputType": "pdf", "pageOrientation": "portrait", "resolution": "200"}
+		)
+		self.assertEqual(
+			body["items"],
+			[{"dimensions": {"weight": 1500}, "customerReferences": {"shipmentReference": "SHIPMENT-00001"}}],
+		)
+		self.assertNotIn("services", body)  # STANDARD has no services
+		self.assertNotIn("internationalShipmentData", body)
+
+	def test_address_with_addition(self):
+		for addition in ("bis", "A", "-3"):
+			with self.subTest(addition=addition):
+				request = make_request(
+					{"street": "Kerkstraat", "house_number": "12", "house_number_addition": addition}
+				)
+				address = self.body(request)["receiver"]["address"]
+				self.assertEqual(
+					(address["street"], address["houseNumber"], address["houseNumberAddition"]),
+					("Kerkstraat", "12", addition),
+				)
+
+	def test_be_bus_number(self):
+		body = self.body(make_request(BE_RECEIVER))
+		self.assertEqual(body["receiver"]["address"]["houseNumberAddition"], "bus 3")
+		self.assertEqual(body["receiver"]["address"]["countryIso"], "BE")
+		self.assertNotIn("type", body["receiver"])  # receiver.type is for EU parcels only
+
+	def test_de_uses_bundle_and_receiver_type(self):
+		body = self.body(make_request(DE_RECEIVER))
+		self.assertEqual(body["internationalShipmentData"], {"bundle": "track_trace"})
+		self.assertEqual(body["receiver"]["type"], "consumer")
+		self.assertNotIn("services", body)
+
+		business = self.body(make_request({**DE_RECEIVER, "company": "Muster GmbH"}))
+		self.assertEqual(business["receiver"]["type"], "business")
+		self.assertEqual(business["receiver"]["address"]["companyName"], "Muster GmbH")
+
+	def test_weight_in_grams_rounded_up_and_dimensions_in_mm(self):
+		parcel = factories.make_parcel(
+			1,
+			weight_kg=Decimal("1.2345"),
+			length_cm=Decimal("30"),
+			width_cm=Decimal("20.5"),
+			height_cm=Decimal("9.96"),
+		)
+		item = self.body(make_request(parcels=(parcel,)))["items"][0]
+		self.assertEqual(item["dimensions"], {"weight": 1235, "length": 300, "width": 205, "height": 100})
+		self.assertEqual(mapping.grams(Decimal("2")), 2000)
+		self.assertEqual(mapping.grams(Decimal("0.0001")), 1)
+
+	def test_product_per_country_and_service(self):
+		cases = [
+			("NL", S.SIGNATURE, {"deliveryConfirmation": "signature"}),
+			("NL", S.NO_NEIGHBOUR, {"statedAddressOnly": True}),
+			("NL", S.AGE_CHECK_18, {"minimalAgeCheck": "18+"}),
+			("BE", S.SIGNATURE, {"deliveryConfirmation": "signature"}),
+			("BE", S.NO_NEIGHBOUR, {"statedAddressOnly": True}),
+		]
+		for country, service, services in cases:
+			with self.subTest(country=country, service=service):
+				receiver = BE_RECEIVER if country == "BE" else None
+				body = self.body(make_request(receiver, service=service))
+				self.assertEqual(body["services"], services)
+
+	def test_insured_value(self):
+		body = self.body(make_request(service=S.INSURED, insured_value=Decimal("250")))
+		self.assertEqual(body["services"], {"insuredValue": 250.0})
+
+		de = self.body(make_request(DE_RECEIVER, service=S.INSURED, insured_value=Decimal("250")))
+		self.assertEqual(de["internationalShipmentData"], {"bundle": "insured_plus"})
+		self.assertNotIn("services", de)
+
+	def test_options_are_merged(self):
+		request = make_request(service=S.SIGNATURE, options={S.NO_NEIGHBOUR})
+		self.assertEqual(
+			self.body(request)["services"], {"deliveryConfirmation": "signature", "statedAddressOnly": True}
+		)
+
+	def test_combined_tokens(self):
+		account = make_account({("NL", S.SIGNATURE): "signature + stated_address_only"})
+		body = self.body(make_request(service=S.SIGNATURE), account)
+		self.assertEqual(body["services"], {"deliveryConfirmation": "signature", "statedAddressOnly": True})
+
+	def test_reserved_barcodes_are_sent_in_parcel_order(self):
+		request = make_request(
+			parcel_count=2, reserved_tracking_numbers=("3SDEVC000000011", "3SDEVC000000012")
+		)
+		self.assertEqual(
+			[item["barcode"] for item in self.body(request)["items"]], ["3SDEVC000000011", "3SDEVC000000012"]
+		)
+		self.assertTrue(
+			all("barcode" not in item for item in self.body(make_request(parcel_count=2))["items"])
+		)
+
+	def test_unmapped_or_invalid_products_raise_capability_error(self):
+		cases = {
+			"no row": (make_account({("NL", S.STANDARD): "standard"}), make_request(service=S.SIGNATURE)),
+			"unknown token": (make_account({("NL", S.STANDARD): "3085"}), make_request()),
+			"other country": (
+				make_account({("BE", S.STANDARD): "eu_track_trace"}),
+				make_request(BE_RECEIVER),
+			),
+			"age check to BE": (
+				make_account({("BE", S.STANDARD): "age_check_18"}),
+				make_request(BE_RECEIVER),
+			),
+			"two bundles": (
+				make_account({("DE", S.STANDARD): "eu_track_trace", ("DE", S.INSURED): "eu_insured"}),
+				make_request(DE_RECEIVER, options={S.INSURED}, insured_value=Decimal("40")),
+			),
+		}
+		for case, (account, request) in cases.items():
+			with self.subTest(case=case), self.assertRaises(CapabilityError):
+				mapping.to_postnl_shipment(request, account)
+
+	def test_missing_customer_codes(self):
+		account = make_account(customer_codes={"customer_code": "DEVC"})
+		with self.assertRaisesRegex(CapabilityError, "customer code and customer number"):
+			mapping.to_postnl_shipment(make_request(), account)
+
+	def test_capability_error_comes_before_any_call(self):
+		account = make_account({("NL", S.STANDARD): "no_such_product"})
+		adapter, session = make_adapter(account=account)
+		with self.assertRaises(CapabilityError):
+			adapter.create_labels(account, make_request())
+		self.assertEqual(session.calls, [])
+
+
+class TestLabelMapping(unittest.TestCase):
+	def setUp(self):
+		self.account = make_account()
+
+	def test_multi_parcel_matched_by_reserved_barcode(self):
+		payload = fixture("labelconfirm_nl_multi")
+		payload["items"].reverse()  # the order of the response doesn't matter with our barcodes
+		request = make_request(
+			parcel_count=2, reserved_tracking_numbers=("3SDEVC000000011", "3SDEVC000000012")
+		)
+		result = mapping.from_postnl_labels(payload, request)
+		self.assertEqual(
+			[(label.index, label.tracking_number) for label in result.parcels],
+			[(1, "3SDEVC000000011"), (2, "3SDEVC000000012")],
+		)
+		self.assertTrue(all(label.label.startswith(b"%PDF") for label in result.parcels))
+		self.assertEqual(result.carrier_shipment_id, "3SDEVC000000011")
+		self.assertEqual(result.raw_reference, "0f8fad5b-d9cb-469f-a165-70867728950e")
+
+	def test_without_reserved_numbers_items_follow_parcel_order(self):
+		result = mapping.from_postnl_labels(fixture("labelconfirm_nl_multi"), make_request(parcel_count=2))
+		self.assertEqual(
+			[label.tracking_number for label in result.parcels], ["3SDEVC000000011", "3SDEVC000000012"]
+		)
+		self.assertIsNone(result.parcels[0].carrier_label_id)
+
+	def test_create_labels_sends_one_label_call(self):
+		adapter, session = make_adapter("labelconfirm_nl_single")
+		request = make_request(reserved_tracking_numbers=("3SDEVC000000011",))
+		result = adapter.create_labels(self.account, request)
+		self.assertEqual(result.parcels[0].tracking_number, "3SDEVC000000011")
+		(call,) = session.calls
+		self.assertEqual(
+			(call["method"], call["url"]), ("POST", f"{SANDBOX}/shipment/delivery/v4/labelconfirm")
+		)
+		self.assertEqual(call["timeout"], (5, 60))
+		self.assertEqual(call["headers"]["apikey"], API_KEY)
+		self.assertEqual(call["json"]["items"][0]["barcode"], "3SDEVC000000011")
+
+	def test_production_base_url(self):
+		account = make_account(environment=Environment.PRODUCTION)
+		adapter, session = make_adapter("labelconfirm_nl_single", account=account)
+		adapter.create_labels(account, make_request())
+		self.assertEqual(session.calls[0]["url"], "https://api.postnl.nl/shipment/delivery/v4/labelconfirm")
+
+	def test_fewer_labels_than_parcels(self):
+		adapter, _session = make_adapter("labelconfirm_missing_label")
+		with self.assertRaisesRegex(CarrierServerError, "PostNL returned 1 labels for 2 parcels"):
+			adapter.create_labels(self.account, make_request(parcel_count=2))
+
+	def test_unknown_barcode(self):
+		request = make_request(reserved_tracking_numbers=("3SDEVC000000099",))
+		with self.assertRaisesRegex(CarrierServerError, "not requested"):
+			mapping.from_postnl_labels(fixture("labelconfirm_nl_single"), request)
+
+	def test_same_barcode_twice(self):
+		payload = fixture("labelconfirm_nl_multi")
+		payload["items"][1]["barcode"] = payload["items"][0]["barcode"]
+		request = make_request(
+			parcel_count=2, reserved_tracking_numbers=("3SDEVC000000011", "3SDEVC000000012")
+		)
+		with self.assertRaises(CarrierServerError):
+			mapping.from_postnl_labels(payload, request)
+
+	def test_malformed_labels(self):
+		for name, message in (
+			("labelconfirm_bad_base64", "not valid base64"),
+			("labelconfirm_not_pdf", "not a PDF"),
+		):
+			with self.subTest(fixture=name):
+				adapter, _session = make_adapter(name)
+				with self.assertRaisesRegex(CarrierServerError, message) as caught:
+					adapter.create_labels(self.account, make_request())
+				self.assertNotIn("R0lG", f"{caught.exception} {caught.exception.details}")  # no label bytes
+
+	def test_item_without_label_or_barcode(self):
+		for change in (
+			{"labels": []},
+			{"barcode": None},
+			{"labels": [{"labelType": "Label", "label": None}]},
+		):
+			with self.subTest(change=change):
+				payload = fixture("labelconfirm_nl_single")
+				payload["items"][0].update(change)
+				with self.assertRaises(CarrierServerError):
+					mapping.from_postnl_labels(payload, make_request())
+
+	def test_label_type_label_is_chosen(self):
+		payload = fixture("labelconfirm_nl_single")
+		labels = payload["items"][0]["labels"]
+		labels.insert(0, {**labels[0], "labelType": "CN23", "label": "R0lGODlh"})
+		result = mapping.from_postnl_labels(payload, make_request())
+		self.assertTrue(result.parcels[0].label.startswith(b"%PDF"))
+
+		labels[1]["labelType"] = "Other"
+		with self.assertRaisesRegex(CarrierServerError, "2 labels for parcel 1"):
+			mapping.from_postnl_labels(payload, make_request())
+
+	def test_unparseable_responses(self):
+		for outcome in (response(200, content=b"<html>"), response(200, ["not", "an", "object"])):
+			with self.subTest(outcome=outcome.content[:10]):
+				adapter, _session = make_adapter(outcome)
+				with self.assertRaises(CarrierServerError):
+					adapter.create_labels(self.account, make_request())
+
+
+class TestParseError(unittest.TestCase):
+	def violations(self, status, name):
+		return PostNLAdapter.parse_error(error(status, name))
+
+	def test_rfc9457_errors(self):
+		self.assertEqual(
+			self.violations(400, "error_400_validation"),
+			[
+				"Receiver.Address.postalCode is invalid or missing.",
+				"Items.Barcode is not a valid 3S barcode.",
+			],
+		)
+		self.assertEqual(
+			self.violations(400, "error_400_barcode_spec_example"), ["CustomerCode must be 1-4 letters."]
+		)
+
+	def test_field_is_prefixed_when_the_message_lacks_it(self):
+		self.assertEqual(
+			self.violations(400, "error_400_customer"),
+			[
+				"Sender: The user is not authorized for this operation based on the provided customerCode "
+				"or customerNumber."
+			],
+		)
+
+	def test_title_or_message_without_errors(self):
+		self.assertEqual(
+			self.violations(400, "error_400_title_only"),
+			["An error occurred calling the back-end webservice."],
+		)
+		self.assertEqual(
+			self.violations(401, "error_401"), ["Failed to resolve API Key variable 'request.header.apikey'"]
+		)
+
+	def test_non_json_body(self):
+		self.assertEqual(PostNLAdapter.parse_error(response(400, content=b"<html>Bad Request</html>")), [])
+		self.assertEqual(PostNLAdapter.parse_error(response(400, ["x"])), [])
+
+	def test_validation_error_reaches_the_shipment(self):
+		adapter, _session = make_adapter(error(400, "error_400_validation"))
+		with self.assertRaises(CarrierValidationError) as caught:
+			adapter.create_labels(make_account(), make_request())
+		self.assertIn("Receiver.Address.postalCode is invalid or missing.", caught.exception.violations)
+
+
+class TestPostNLAdapter(unittest.TestCase):
+	def setUp(self):
+		self.account = make_account()
+		self.adapter = PostNLAdapter(None)
+
+	def test_capabilities(self):
+		caps = PostNLAdapter.capabilities
+		self.assertEqual(caps.directions, {Direction.OUTBOUND})
+		self.assertTrue(caps.multi_parcel and caps.reserve_tracking_numbers)
+		self.assertFalse(caps.void or caps.find_by_reference or caps.tracking_pull or caps.tracking_push)
+		self.assertEqual(caps.required_credentials, {"api_key", "customer_code", "customer_number"})
+		self.assertEqual(PostNLAdapter.display_name(), "PostNL")
+
+	def test_valid_requests(self):
+		requests = {
+			"NL 2 parcels": make_request(parcel_count=2),
+			"NL signature + no neighbour": make_request(service=S.SIGNATURE, options={S.NO_NEIGHBOUR}),
+			"BE": make_request(BE_RECEIVER, parcel_count=2),
+			"DE insured": make_request(DE_RECEIVER, service=S.INSURED, insured_value=Decimal("500")),
+			"NL insured": make_request(service=S.INSURED, insured_value=Decimal("5000")),
+			"31.5 kg": make_request(parcels=(factories.make_parcel(1, weight_kg=Decimal("31.5")),)),
+		}
+		for case, request in requests.items():
+			with self.subTest(case=case):
+				self.assertEqual(self.adapter.validate(self.account, request), [])
+
+	def assert_invalid(self, request, expected, account=None):
+		violations = self.adapter.validate(account or self.account, request)
+		self.assertTrue(any(expected in v for v in violations), violations)
+
+	def test_rejected_requests(self):
+		cases = [
+			(make_request(direction=Direction.RETURN), "does not support RETURN"),
+			(make_request({"country": "US"}), "does not ship OUTBOUND from NL to US"),
+			(
+				make_request(parcels=(factories.make_parcel(1, weight_kg=Decimal("32")),)),
+				"maximum of 31.5 kg",
+			),
+			(make_request(DE_RECEIVER, parcel_count=2), "one parcel per shipment to DE"),
+			(make_request(parcel_count=51), "at most 50 parcels"),
+			(
+				make_request({**BE_RECEIVER, "email": None}),
+				"Receiver email is required for PostNL shipments to BE",
+			),
+			(
+				make_request({**DE_RECEIVER, "email": None}),
+				"Receiver email is required for PostNL shipments to DE",
+			),
+			(make_request(sender=factories.make_sender(email=None)), "Sender email is required"),
+			(make_request(service=S.INSURED, insured_value=Decimal("5001")), "insures up to EUR 5000"),
+			(
+				make_request(DE_RECEIVER, service=S.INSURED, insured_value=Decimal("501")),
+				"insures up to EUR 500",
+			),
+			(
+				make_request(DE_RECEIVER, service=S.SIGNATURE),
+				"Not available with postnl from NL to DE: SIGNATURE",
+			),
+			(make_request(BE_RECEIVER, service=S.AGE_CHECK_18), "Not available with postnl from NL to BE"),
+			(make_request({"city": "C" * 36}), "Receiver city is longer than PostNL's 35 characters"),
+			(make_request({"house_number_addition": "verdieping3"}), "house number addition is longer"),
+			(make_request({"phone": "123"}), "Receiver phone must be 7 to 17 characters"),
+		]
+		for request, expected in cases:
+			with self.subTest(expected=expected):
+				self.assert_invalid(request, expected)
+
+	def test_bad_product_rows_are_validation_problems(self):
+		self.assert_invalid(
+			make_request(), "'3085' is not a PostNL product", make_account({("NL", S.STANDARD): "3085"})
+		)
+		self.assert_invalid(
+			make_request(BE_RECEIVER),
+			"which PostNL offers only to NL",
+			make_account({("BE", S.STANDARD): "age_check_18"}),
+		)
+		self.assert_invalid(
+			make_request(), "customer code and customer number", make_account(customer_codes={})
+		)
+
+	def test_available_services(self):
+		services = self.adapter.available_services(
+			self.account, origin="NL", destination="BE", direction=Direction.OUTBOUND
+		)
+		self.assertEqual(services, {S.STANDARD, S.SIGNATURE, S.NO_NEIGHBOUR, S.INSURED})
+		self.assertEqual(
+			self.adapter.available_services(
+				self.account, origin="NL", destination="DE", direction=Direction.OUTBOUND
+			),
+			{S.STANDARD, S.INSURED},
+		)
+		for origin, destination, direction in (
+			("BE", "NL", Direction.OUTBOUND),
+			("NL", "FR", Direction.OUTBOUND),
+			("NL", "NL", Direction.RETURN),
+		):
+			with self.subTest(origin=origin, destination=destination, direction=direction):
+				self.assertEqual(
+					self.adapter.available_services(
+						self.account, origin=origin, destination=destination, direction=direction
+					),
+					frozenset(),
+				)
+		self.assertEqual(
+			self.adapter.available_services(
+				make_account({}), origin="NL", destination="NL", direction=Direction.OUTBOUND
+			),
+			frozenset(),
+		)
+
+	def test_tracking_url(self):
+		self.assertEqual(
+			self.adapter.tracking_url(self.account, "3SDEVC000000011", "1012 lg", "nl"),
+			"https://jouw.postnl.nl/track-and-trace/3SDEVC000000011-NL-1012LG",
+		)
+		self.assertEqual(
+			self.adapter.tracking_url(self.account, "3SDEVC000000031", "10115", "DE"),
+			"https://jouw.postnl.nl/track-and-trace/3SDEVC000000031-DE-10115",
+		)
+
+	def test_reserve_tracking_numbers(self):
+		adapter, session = make_adapter("barcode_two")
+		numbers = adapter.reserve_tracking_numbers(self.account, make_request(parcel_count=2), 2)
+		self.assertEqual(numbers, ("3SDEVC000000011", "3SDEVC000000012"))
+		(call,) = session.calls
+		self.assertEqual(call["url"], f"{SANDBOX}/shipment/delivery/v4/barcode")
+		self.assertEqual(
+			call["json"], {"customerNumber": "11223344", "customerCode": "DEVC", "numberOfBarcodes": 2}
+		)
+
+	def test_reserve_count_mismatch(self):
+		adapter, _session = make_adapter("barcode_one")
+		with self.assertRaisesRegex(CarrierServerError, "1 barcodes for 2 parcels"):
+			adapter.reserve_tracking_numbers(self.account, make_request(parcel_count=2), 2)
+
+	def test_ping_reserves_one_barcode(self):
+		adapter, session = make_adapter("barcode_one")
+		adapter.ping(self.account)
+		self.assertEqual(session.calls[0]["json"]["numberOfBarcodes"], 1)
+		self.assertTrue(session.calls[0]["url"].endswith("/shipment/delivery/v4/barcode"))
+
+	def test_auth_error(self):
+		adapter, session = make_adapter(error(401, "error_401"), error(401, "error_401"))
+		with self.assertRaises(CarrierAuthError) as caught:
+			adapter.create_labels(self.account, make_request())
+		self.assertEqual(len(session.calls), 2)  # one retry after invalidating the auth
+		self.assertNotIn(API_KEY, f"{caught.exception} {caught.exception.details}")
+
+	def test_missing_api_key(self):
+		with self.assertRaisesRegex(CarrierAuthError, "no PostNL API key"):
+			PostNLAdapter.make_auth(make_account(credentials={}), cache=None, session=None)
+
+	def test_rate_limit(self):
+		adapter, _session = make_adapter(*(error(429, "error_429") for _attempt in range(4)))
+		with self.assertRaises(CarrierRateLimitError):
+			adapter.create_labels(self.account, make_request())
+
+	def test_request_with_reserved_numbers_passes_validate(self):
+		request = dataclasses.replace(make_request(parcel_count=2), reserved_tracking_numbers=("3SA", "3SB"))
+		self.assertEqual(self.adapter.validate(self.account, request), [])

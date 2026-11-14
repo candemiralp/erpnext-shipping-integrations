@@ -1,0 +1,48 @@
+# PostNL API sources
+
+All files downloaded on **2026-11-13**. API version: **v4** ("future-proof APIs"). Decisions and
+differences from the story are in `../../decisions.md` (ADR-008).
+
+## OpenAPI specs (live sandbox swagger)
+
+| File | Source URL | Version |
+|---|---|---|
+| `shipment-v4.json` | https://api-sandbox.postnl.nl/shipment/delivery/v4/labelconfirm?swagger | v4 (OpenAPI 3.0.0) |
+| `barcode-v4.json` | https://api-sandbox.postnl.nl/shipment/delivery/v4/barcode?swagger | v4 (OpenAPI 3.0.0) |
+| `label-v4.json` | https://api-sandbox.postnl.nl/shipment/delivery/v4/label?swagger | v4 (OpenAPI 3.0.0), not used |
+| `confirm-v4.json` | https://api-sandbox.postnl.nl/shipment/delivery/v4/confirm?swagger | v4 (OpenAPI 3.0.0), not used |
+
+Production specs are at the same paths on `https://api.postnl.nl`.
+
+## Documentation pages
+
+The pages below come from the developer portal's documentation bundle. The portal at
+https://developer.postnl.nl/docs/ renders this bundle:
+`https://developer.postnl.nl/api/assets/blt43aa441bfc1e29f2/blt16db21cc81457d11/6aeb51f8fb92b9e1eb68fa9e/2026-04-11-portal.zip`
+(bundle dated 2026-04-11, sha256 `2b2de633a4db0c846b4794b03856515263655a026d72266e70eff1c43766bc16`).
+Each file is the bundle's `documents/portal/llms-pages/http/<path>`, with the HTML converted to plain Markdown.
+
+| File | Bundle path (under `llms-pages/http/`) |
+|---|---|
+| `getting-started-v4.md` (environments, **auth: `apikey` header**) | `getting-started-future-proof-api-s/how-to-get-started/how-to-get-started-future-proof-api-s.md` |
+| `migration-guide-v2-to-v4.md` | `getting-started-future-proof-api-s/how-to-get-started/future-proof-api-s-migration-guide.md` |
+| `shipment-v4-overview.md` | `future-proof-api-s-v4/endpoints-v4/shipment-v4/overview.md` |
+| `shipment-v4-create-shipment.md` | `future-proof-api-s-v4/endpoints-v4/shipment-v4/create-shipment.md` |
+| `shipment-v4-guidelines.md` | `future-proof-api-s-v4/endpoints-v4/shipment-v4/guidelines.md` |
+| `barcode-v4-create-barcodes.md` | `future-proof-api-s-v4/endpoints-v4/barcode-v4/create-barcodes.md` |
+| `barcode-v4-guidelines.md` | `future-proof-api-s-v4/endpoints-v4/barcode-v4/guidelines.md` |
+| `products-nl-domestic-nl-be.md` | `future-proof-api-s-v4/reference-data-future-proof-apis/products-services-dutch-domestic-nl-nl-nl-be.md` |
+| `products-nl-international.md` | `future-proof-api-s-v4/reference-data-future-proof-apis/products-services-dutch-international-nl-eu-nl-non-eu.md` |
+| `errors-warnings-v4.md` | `future-proof-api-s-v4/reference-data-future-proof-apis/overview-errors-warnings.md` |
+| `reference-codes-v4.md` | `future-proof-api-s-v4/reference-data-future-proof-apis/reference-codes-future-proof-apis.md` |
+
+Also consulted: the changelog at https://developer.postnl.nl/operational-status/changelog/. It covers the
+V4 rollout (May 2025), automatic S10 barcodes for V4 (2026-03-10) and the Shipment-and-Return label
+phase-out (2026-07-01).
+
+## Test fixtures
+
+`shipping_integrations/shipping/tests/fixtures/postnl/*.json` are **derived from these specs**:
+the response schemas, plus the error and warning messages documented in `errors-warnings-v4.md`. They
+are not sandbox captures, because no sandbox API key was available. Replace them with redacted sandbox
+responses when the acceptance run is done.

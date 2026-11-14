@@ -1,0 +1,4 @@
+{
+	"message": "Too many requests. Rate limit exceeded!",
+	"http_status_code": 429
+}

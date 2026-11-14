@@ -142,7 +142,7 @@
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-11-13 22:20:17.540272",
+ "modified": "2026-11-14 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "Shipping",
  "name": "Shipping Log",
@@ -152,7 +152,8 @@
    "export": 1,
    "read": 1,
    "report": 1,
-   "role": "Shipping Manager"
+   "role": "Shipping Manager",
+   "delete": 1
   }
  ],
  "row_format": "Dynamic",

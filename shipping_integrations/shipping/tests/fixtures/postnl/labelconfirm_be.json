@@ -1,0 +1,21 @@
+{
+	"traceId": "0f8fad5b-d9cb-469f-a165-70867728950e",
+	"items": [
+		{
+			"shipmentReference": "SHIPMENT-00001",
+			"barcode": "3SDEVC000000021",
+			"labels": [
+				{
+					"label": "JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PmVuZG9iagozIDAgb2JqPDwvVHlwZS9QYWdlL1BhcmVudCAyIDAgUi9NZWRpYUJveFswIDAgMjgzIDQyNV0+PmVuZG9iagp0cmFpbGVyPDwvUm9vdCAxIDAgUj4+CiUlRU9GCg==",
+					"outputType": "pdf",
+					"labelType": "Label"
+				}
+			]
+		}
+	],
+	"warnings": [
+		{
+			"description": "The combination of postalCode and houseNumber has not been found for Receiver.Address."
+		}
+	]
+}

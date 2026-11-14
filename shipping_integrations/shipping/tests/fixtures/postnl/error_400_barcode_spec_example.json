@@ -1,0 +1,11 @@
+{
+	"type": "https://tools.ietf.org/html/rfc9457#section-3.1",
+	"title": "One or more validation errors occurred.",
+	"status": 400,
+	"errors": {
+		"CustomerCode": [
+			"CustomerCode must be 1-4 letters."
+		]
+	},
+	"traceId": "0f8fad5b-d9cb-469f-a165-70867728950e"
+}

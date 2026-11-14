@@ -5,4 +5,4 @@ from frappe.model.document import Document
 
 
 class ShippingLog(Document):
-	"""Written by `services.log` only; read-only in the desk."""
+	"""Written by `services.log` only; read-only in the desk. A Shipping Manager may delete rows."""

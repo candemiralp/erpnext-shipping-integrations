@@ -471,3 +471,177 @@ how "temporary" and "at most hourly" are stored, and what happens to errors it d
 exists: the poller (09) must skip parcels without a label. Story 11 replaces `services/events.emit`.
 Story 08 adds the VOIDED path and must refuse `request_labels` on VOIDED (it already is). A carrier
 adapter that sets `title` shows that name on the Shipment.
+
+---
+
+## ADR-008: PostNL adapter, outbound labels (story 06, 2026-11-13)
+
+**Context.** Story 06 asks us to verify PostNL's current v4 APIs before coding. The specs and pages are in
+`docs/carriers/postnl/` (see `SOURCES.md`: live sandbox swagger plus the portal bundle dated 2026-04-11).
+Several of the story's assumptions don't match the spec.
+
+**Findings (the story's questions 1–9).**
+1. **Auth is an API key, not OAuth 2.0.** Every v4 spec (Shipment, Barcode, Label, Confirm) declares only
+   `securitySchemes.apikey` (`in: header`, `name: apikey`). There's no token URL, grant or scope.
+   v4 also checks the API key **together with** `customerCode` + `customerNumber` (migration guide
+   "Validation & error handling", step 1). A wrong pair is a 400, not a 401.
+   Base URLs: sandbox `https://api-sandbox.postnl.nl`, production `https://api.postnl.nl`.
+2. **One call.** `POST /shipment/delivery/v4/labelconfirm` (Shipment v4) assigns the barcode, returns the
+   label and manifests (pre-announces) in one request. Label v4 (`/label`) and Confirm v4 (`/confirm`) are
+   separate endpoints for split flows; we don't use them.
+3. **Supplied barcodes: yes.** `items[].barcode` takes a 3S barcode. "To guarantee uniqueness of these barcodes
+   the use of the Barcode v4 API is required" (Shipment v4 guidelines). `POST /shipment/delivery/v4/barcode`
+   takes `{customerNumber, customerCode, numberOfBarcodes ≤ 100}` and returns `{barcodes: [...]}`. 3S covers
+   domestic and EU parcels, so DE too. → `reserve_tracking_numbers = True`.
+4. **Lookup by reference: not useful.** Shipping Status v2 can search by reference, but returns status and
+   barcodes, not label PDFs, so it can't complete a `LabelResult`. With the flag on, `resolve_unknown`
+   (ADR-007) would also stop re-sending the reserved barcodes. → `find_by_reference = False`.
+5. **Cancel: none.** v4 has no cancel or void endpoint, and Barcode v4 says barcodes "cannot be retrieved,
+   updated, cancelled". → `void = False` (story 08 decides what a void means for PostNL).
+6. **Products.** v4 has no product codes. A shipment is `shipmentType` plus descriptive services:
+   - **NL→NL, NL→BE** (`parcel`): `services.deliveryConfirmation = "signature"`, `services.statedAddressOnly`
+     (no neighbour), `services.minimalAgeCheck = "18+"` (**NL only**), and `services.insuredValue`
+     (increased liability, up to €5,000; includes signature).
+   - **NL→DE** (Parcel EU): `internationalShipmentData.bundle` = `track_trace`, `insured` (up to €50) or
+     `insured_plus` (up to €500). `receiver.type` (`consumer`/`business`) is required. Domestic services
+     can't be combined with EU products, so DE has no signature, no-neighbour or age check.
+   - What *our contract* allows is set per account in the product map (below), not in code.
+7. **Label output.** `labelSettings = {outputType: "pdf", pageOrientation: "portrait", resolution: "200"}`.
+   All three are required for domestic, and portrait is the default. v4 has **no paper-size parameter**.
+   The response has `items[]`, one per parcel, each with `barcode` and `labels[]` (`label` base64,
+   `labelType`, `outputType`). So multi-parcel gives one PDF per parcel. 200 dpi matches the 203 dpi VEVOR
+   printer, and PostNL forbids scaling the output.
+8. **Fields and limits.**
+   - Address: structured `street`, `houseNumber`, `houseNumberAddition` (max 10). PostNL says never to send
+     `addressLine` for the receiver. Max lengths are 35 for city, companyName, firstName and lastName, and 95
+     for street.
+   - Receiver: firstName/lastName are in the standard required fields. When a name can't be split, v4
+     expects the whole name in `lastName` (migration guide).
+   - Sender: needs `companyName` and `contact.email`.
+   - BE: no extra receiver fields for standard delivery. DE: `receiver.type`. Email and mobile are mandatory
+     only for delivery code, pickup or guaranteed services.
+   - Units: weight in **grams** (integer), dimensions in mm.
+   - Limits: parcels up to 31.5 kg (23 kg machinable), up to 50 items per shipment (multicollo, **NL/BE
+     only**; "Multicollo shipments are not allowed for international shipments"), request body up to 200 KB.
+9. **Rate limits and errors.**
+   - No numeric limit is published. A 429 carries `{"message": "Too many requests. Rate limit exceeded!"}`
+     and no documented `Retry-After`.
+   - A 400 is RFC 9457: `{type, title, status, errors: {<field>: [<message>, ...]}, traceId}`. Only the
+     *first* failing validation step is reported.
+   - A 401 is `{message, http_status_code}`.
+   - A 200 can carry `warnings[]` (non-blocking).
+
+**Spec conflict (to check in the sandbox).** The Shipment v4 *guidelines* say labelconfirm covers basic
+parcels and that "EU shipments … are not yet supported on this endpoint". The overview and the
+international products page list Parcel EU for Shipment v4. We implement DE per the products page; the
+sandbox acceptance run decides.
+
+**Decision.**
+- **`auth.py` builds `ApiKeyHeader("apikey", api_key)`** (story 03), not `OAuth2ClientCredentials`.
+  `required_credentials = {api_key, customer_code, customer_number}`. The `apikey` header is redacted by
+  key, and `api_key` is a Password field, so its value is also scrubbed (ADR-005).
+- **Product map vocabulary.** `Carrier Product` holds descriptive PostNL v4 product tokens, joined with `+`
+  when a service needs several:
+
+  | Token | Request | Destinations |
+  |---|---|---|
+  | `standard` | `shipmentType: parcel`, no services | NL, BE |
+  | `signature` | `services.deliveryConfirmation: signature` | NL, BE |
+  | `stated_address_only` | `services.statedAddressOnly: true` | NL, BE |
+  | `age_check_18` | `services.minimalAgeCheck: "18+"` | NL |
+  | `insured` | `services.insuredValue` = the Shipment's insured value | NL, BE |
+  | `eu_track_trace` | `internationalShipmentData.bundle: track_trace` | DE |
+  | `eu_insured` | `bundle: insured` (≤ €50) | DE |
+  | `eu_insured_plus` | `bundle: insured_plus` (≤ €500) | DE |
+
+  The service and every option of the Shipment must have a row (OUTBOUND, country, service level), and
+  their tokens are merged. A missing row, an unknown token, a token for another country, or two EU bundles
+  → `CapabilityError` before any call. `validate()` reports the same problems, so they block submit. Which
+  combinations PostNL accepts (e.g. signature + age check) is left to PostNL's 400.
+- **Request.**
+  - Receiver: name → `contact.lastName` (never split), company → `companyName`, the addition passed
+    unchanged (`-3`, `bis`, BE `bus 3`).
+  - Sender: the account's sender address with its email; `companyName` falls back to the name.
+  - Each parcel is one `items[]` entry, in parcel order (PostNL treats the first as the multicollo parent),
+    carrying the reserved barcode, weight in grams rounded **up**, dimensions in mm, and our reference in
+    `customerReferences.shipmentReference`.
+  - `handoverDate` is omitted (PostNL uses today).
+- **Our own stricter checks** (`validate`):
+  - weight > 0 and ≤ 31.5 kg per parcel;
+  - at most 50 parcels for NL/BE and exactly 1 for DE;
+  - sender email and company or name;
+  - receiver email for **BE and DE** (the story's cross-border rule, stricter than PostNL's standard product);
+  - insured value ≤ €5,000 (NL/BE) or ≤ the bundle's limit (DE);
+  - PostNL's maximum field lengths, so the user sees them before the call;
+  - mobile 7–17 characters when set.
+- **Idempotency.** Barcodes are reserved and stored first (story 05). labelconfirm is sent with
+  `idempotent=False` and a 60 s timeout, so an ambiguous outcome is UNKNOWN, never retried in-call.
+  `resolve_unknown` re-sends the **same** barcodes. PostNL rejects a pre-announcement only once the barcode
+  has an acceptance scan (changelog 2025-03-12), so re-announcing an unscanned barcode replaces the earlier
+  one. Verify this in the sandbox. Barcode v4 calls are retried (`idempotent=True`): a retry can only waste
+  a free barcode.
+- **Response mapping.**
+  - Items are matched to parcels by barcode when we supplied them, otherwise by order.
+  - Fewer items than parcels, an unknown barcode, or an item without a label → `CarrierServerError`
+    ("PostNL returned N labels for M parcels" and similar). The workflow then treats the outcome as UNKNOWN
+    (ADR-007).
+  - Per item, the label with `labelType` "Label" (case-insensitive) is used, else the only one. Base64 that
+    doesn't decode, or content that doesn't start with `%PDF`, → `CarrierServerError`. Errors never carry
+    label bytes.
+  - `carrier_shipment_id` = the first (parent) barcode; `raw_reference` = PostNL's `traceId`.
+  - `carrier_label_id` stays empty (v4 has no label ID).
+- **Warnings** aren't mapped. The client logs every non-GET call to Shipping Log, so they are in its
+  response text. The DE `partnerBarcode` isn't stored yet; story 09 (tracking) picks it up.
+- **`parse_error`** turns the RFC 9457 `errors` map into `"<field>: <message>"`. Otherwise it uses `title`
+  or `detail`, then `message`. A non-JSON body gives `[]`, so the client's generic violation applies.
+- **Test connection** = one Barcode v4 call (`numberOfBarcodes: 1`). There is no token to fetch and no
+  cheap GET on these APIs. The call proves the API key **and** the customer code/number pair, at the cost of
+  one unused (free) barcode.
+- **Track & trace URL:** `https://jouw.postnl.nl/track-and-trace/{barcode}-{country}-{postcode}`, with the
+  postcode upper case and without spaces.
+- **Fixtures** in `tests/fixtures/postnl/` are derived from the spec (no sandbox key available; the user
+  decided). `SOURCES.md` says so.
+
+**Consequences.**
+- Overview §6.5 ("sandbox credentials … OAuth 2.0") is superseded: the sandbox needs an API key with
+  Shipment v4 access, requested through PostNL support.
+- Open sandbox checks for the acceptance run:
+  - DE on labelconfirm;
+  - the PDF page is 10x15 portrait;
+  - re-announcing the same barcodes;
+  - multicollo linking with supplied barcodes;
+  - how the label prints `-3` / `bus 3` additions.
+- Story 08 has no carrier-side void for PostNL. Story 09 maps `partnerBarcode` and needs Shipping Status
+  "by reference" for the new S10 prefixes (changelog 2026-03-10).
+
+---
+
+## ADR-009: Deleting Shipping Parcels (2026-11-14)
+
+**Context.** ADR-006 made Shipping Parcel read-only for everyone, so test parcels and the parcels of
+cancelled Shipments couldn't be removed. A Shipment can't be deleted while parcels link to it.
+
+**Decision.** This supersedes the "no delete" part of ADR-006:
+- **Shipping Manager** gets `delete` on Shipping Parcel. Shipping User still has no delete.
+- `on_trash` allows the delete only when the parcel has no tracking number and no label (nothing exists
+  at the carrier), or when its Shipment is cancelled.
+- Otherwise it refuses. The label workflow depends on the parcel's reserved barcode, label and tracking
+  number, and deleting them could lead to a second label or lose one that can't be recovered.
+- Frappe deletes the attached label file with the parcel.
+
+**Consequences.** Cleanup order: cancel the Shipment, delete its parcels, delete the Shipment. Deleting
+never cancels or voids anything at the carrier (story 08).
+
+---
+
+## ADR-010: Deleting Shipping Log rows (2026-11-14)
+
+**Context.** Shipping Log was read-only in the desk (ADR-005), so only the daily retention job removed
+rows. Testing against the sandbox leaves rows a manager wants to clear by hand.
+
+**Decision.** **Shipping Manager** gets `delete` on Shipping Log; nobody else can read the log anyway.
+There's no guard: no workflow reads old rows back, and `log_once` keeps its 6-hour window in Redis,
+not in the log. Rows still can't be created or edited in the desk.
+
+**Consequences.** A deleted row is gone for good: the redacted request/response of that call can't be
+recovered. The retention job is unchanged.

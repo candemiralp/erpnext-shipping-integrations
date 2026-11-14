@@ -25,7 +25,7 @@ these hooks, never from strings stored in the database.
 | `shipping_carriers` | register carrier adapters | story 02 |
 | `shipping_event_handlers` | subscribe to shipping events (outbox) | story 11 |
 
-This app registers one carrier itself, `external` (labels made elsewhere; see below).
+This app registers two carriers itself: `external` (labels made elsewhere) and `postnl` (see below).
 `shipping_event_handlers` is empty for now; its shape is documented in story 11.
 
 #### Label API (for other apps)
@@ -139,7 +139,8 @@ ERPNext must already be on the bench.
   successful non-GET call, and with **Debug Logging** also every successful GET. Request and
   response are redacted (credentials, tokens and keys become `***`), label bytes are
   replaced with `<binary N bytes>`, and bodies are cut at 64 KB. Rows older than **Log
-  Retention (Days)** (default 90) are deleted daily.
+  Retention (Days)** (default 90) are deleted daily. A Shipping Manager can also delete rows by
+  hand (e.g. sandbox test noise); a deleted row is gone for good, so keep failures you still need.
 
 - **Shipment** (Shipping User and Manager). A collapsible **Shipping Integrations** section adds
   the Carrier Account, Service Level and Options (a JSON list, e.g. `["SIGNATURE"]`), plus read-only
@@ -190,8 +191,57 @@ ERPNext must already be on the bench.
   fails with a clear message. Register the tracking numbers through `register_external_label`. The
   parcels keep the real carrier's code, so tracking (story 09) can use that carrier when it is
   installed; otherwise they aren't tracked.
+- **PostNL carrier** (`postnl`, outbound NL → NL / BE / DE through PostNL's v4 APIs). It creates
+  pre-announced labels: PDF, 10x15 portrait, one per parcel. Details and open checks are in
+  `docs/decisions.md` (ADR-008), and the specs are in `docs/carriers/postnl/`.
+  - **Carrier Account.** Carrier **PostNL**, then:
+    - **Environment**: Sandbox uses `api-sandbox.postnl.nl`, Production uses `api.postnl.nl`.
+    - **API Key**: from Mijn PostNL Zakelijk → API management. The key needs access to the v4 Shipment
+      API; for the sandbox, request it through PostNL support. PostNL v4 uses this key only, not OAuth.
+    - **Customer Code** (e.g. `DEVC`) and **Customer Number**: PostNL checks them together with the key.
+    - **Sender Address**: an NL address of the company, with an email. PostNL requires the sender's
+      company name and email.
+  - **Products.** One row per (OUTBOUND, country, service level) your PostNL contract covers. **Carrier
+    Product** is one of the tokens below, or several joined with `+` (e.g. `signature+stated_address_only`).
+    A service without a row isn't offered for that country. An unknown token, or one for another country,
+    blocks submit.
+
+    | Token | Means | Countries |
+    |---|---|---|
+    | `standard` | parcel, no extra services | NL, BE |
+    | `signature` | signature on delivery | NL, BE |
+    | `stated_address_only` | no delivery to neighbours (NO_NEIGHBOUR) | NL, BE |
+    | `age_check_18` | ID check 18+ | NL |
+    | `insured` | increased liability, up to EUR 5,000 (Shipment's value of goods) | NL, BE |
+    | `eu_track_trace` | Parcel EU Track & Trace | DE |
+    | `eu_insured` | Parcel EU Insured (up to EUR 50) | DE |
+    | `eu_insured_plus` | Parcel EU Insured Plus (up to EUR 500) | DE |
+
+    Typical rows: NL and BE `STANDARD → standard`, `SIGNATURE → signature`, `NO_NEIGHBOUR →
+    stated_address_only`; NL `AGE_CHECK_18 → age_check_18`; `INSURED → insured`; DE `STANDARD →
+    eu_track_trace` and `INSURED → eu_insured_plus`. Options on a Shipment need their own rows.
+  - **Checks before the call.**
+    - Parcels: up to 31.5 kg each. Up to 50 per Shipment to NL/BE (one multicollo shipment), exactly
+      one to DE.
+    - The receiver needs an email for BE and DE.
+    - PostNL's field lengths apply: 35 characters for name, company and city.
+  - **Test connection** reserves one PostNL barcode. PostNL has no cheaper check, and the barcode
+    costs nothing.
+  - **Labels.**
+    - Barcodes are reserved and stored first, then one call creates the labels and pre-announces the
+      parcels.
+    - After a timeout the Shipment is UNKNOWN, and Resolve sends the same barcodes again. PostNL accepts
+      a pre-announcement for a barcode until it is scanned, so no second set of parcels is created.
+      This is still to be confirmed in the sandbox (ADR-008).
+    - PostNL can't cancel a label; story 08 covers void.
+    - Each parcel gets a tracking URL on `jouw.postnl.nl`.
+  - **Printing.** Print the PDF on the 10x15 printer at **100% scale** (no "fit to page"); PostNL
+    forbids scaling labels. Check a test print scans before going live.
 - **Shipping Parcel** (read-only). One record per physical box, created by the label workflow:
-  tracking number, label, status. Nobody creates or edits parcels by hand.
+  tracking number, label, status. Nobody creates or edits parcels by hand. A **Shipping Manager**
+  can delete a parcel that has no tracking number or label, or any parcel of a **cancelled**
+  Shipment (its label file is deleted with it). To clean up a labelled Shipment, cancel it, delete
+  its parcels, then delete the Shipment. Deleting doesn't cancel anything at the carrier.
 
 ### Development
 

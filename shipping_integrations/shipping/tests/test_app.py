@@ -15,7 +15,10 @@ class TestAppSmoke(FrappeTestCase):
 		self.assertEqual(frappe.get_hooks("shipping_event_handlers", app_name=APP), {})
 		self.assertEqual(
 			frappe.get_hooks("shipping_carriers", app_name=APP),
-			{"external": ["shipping_integrations.shipping.carriers.external.adapter.ExternalAdapter"]},
+			{
+				"external": ["shipping_integrations.shipping.carriers.external.adapter.ExternalAdapter"],
+				"postnl": ["shipping_integrations.shipping.carriers.postnl.adapter.PostNLAdapter"],
+			},
 		)
 
 	def test_module_def_exists(self):
