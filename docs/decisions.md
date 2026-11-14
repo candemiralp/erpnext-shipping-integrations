@@ -757,3 +757,70 @@ Notes that never ship get a manual "No shipment needed" mark.
 - Reprinting a printed label waits for story 08: Print skips printed labels.
 - The default-parcel path in Python still sends the summed weight to ERPNext, which rounds it to one
   decimal.
+
+---
+
+## ADR-013: Void and reprint (story 08, 2026-11-14)
+
+**Context.** Story 08 voids labels that won't be used and reprints damaged ones, never reusing a tracking
+number. It asks to check whether PostNL has a carrier-side void, and leaves open what a void does to the
+core Shipment fields, how a new label is made for the same Delivery Notes, and how voids meet print runs.
+
+**Verification (PostNL).**
+- Shipment v4 and Barcode v4 have **no cancel or void endpoint** (ADR-008 §5). Barcode v4: barcodes "cannot
+  be retrieved, updated, cancelled, or extended after generation" (`barcode-v4-guidelines.md`).
+- Shipment v4: "Manifest data can expire before physical handover to PostNL" (`shipment-v4-guidelines.md`),
+  so an announced parcel that is never handed over simply lapses.
+- That PostNL **charges only scanned parcels** is not in the docs we have. It is the usual contract term, but
+  must be confirmed with PostNL (added to the overview §6 checks). Until then a voided PostNL label is a local
+  void only.
+
+**Decision.**
+- **Void** (`services/voiding.py`, `void_labels`):
+  - Needs a Shipping role and write permission on the Shipment, and a reason.
+  - Allowed only for a submitted, LABELLED Shipment whose non-voided parcels are all CREATED or
+    PRE_ANNOUNCED. Checked before and again under the Shipment row lock.
+  - Runs in the user's request, with the row lock held for the carrier voids: a void is a short, safe
+    call, and the lock stops two voids running at once. If the request dies after a carrier void but before
+    the commit, pressing Void again gets `CarrierNotFoundError`, which counts as voided.
+  - Per parcel, in its own savepoint: `adapter.void` when the account's carrier has `void`; success or
+    `CarrierNotFoundError` → `voided = 1`, status CANCELLED, `next_poll_at` cleared. Any other error leaves
+    the parcel as it is. Without `void` (PostNL, External): **local void only**, with a comment to destroy the
+    printed label. Every attempt writes a Shipping Log row (operation `label_void`) on the parcel.
+  - All parcels voided → `si_label_status` VOIDED, `si_status` CANCELLED, core `status` back to
+    **Submitted** (no carrier booking is left; Booked was set by the label). `awb_number`, `tracking_url`
+    and `shipment_id` stay for the audit. Event `label_voided`.
+  - Some parcels failed → the Shipment stays LABELLED, a comment lists them, and Void can be pressed again.
+    Voided parcels are skipped, so it's idempotent.
+  - Voided parcels leave every **open** print run. A Ready run goes back to Draft, because its merged PDF
+    holds the voided label; the run gets a comment. `build` also refuses a voided parcel.
+- **New label after a void: Duplicate for new label** (`duplicate_for_new_label`).
+  - ERPNext refuses to save any Shipment (even a draft) whose Delivery Note is in another **submitted**
+    Shipment (`get_other_shipment`). So Duplicate first **cancels the VOIDED Shipment** (user's choice),
+    with `ignore_permissions`: Shipping Users have no cancel right, but a fully voided Shipment has nothing
+    left to protect. It needs write permission on that Shipment and create permission on Shipment.
+  - The copy (`frappe.copy_doc`) keeps addresses, contacts, parcels, Delivery Notes, account and service.
+    `no_copy` clears the `si_` status fields, `si_reference` and ERPNext's carrier fields. It is inserted as
+    a **draft**, so the user can fix the parcels before submitting; a past pickup date becomes today.
+  - Both Shipments get a comment naming the other. The new one gets its own reference on submit, and voided
+    parcels keep their unique `tracking_key`, so a tracking number can never be registered again.
+  - Amend stays off (ADR-002/006): Duplicate is the only way.
+- **Cancel guard** (`before_cancel` doc event): refused while the label status is REQUESTED, UNKNOWN or
+  LABELLED, or a non-voided parcel has a label: "Void the labels first".
+- **Reprint** (`reprint_label`): read permission on the parcel; refused for a voided parcel. It reads the
+  **stored** PDF (the print-run reader, now public as `print_runs.read_label`) and never calls the carrier.
+  It sets `printed_at`/`printed_by` (the last print, as print runs do), adds one to `print_count`, and
+  comments with the user and time.
+  - A missing or unreadable file **returns** `{ok: False, message}`, writes a Shipping Log row and notifies
+    every Shipping Manager. Not thrown, so the log and the notification survive the request (as ADR-011).
+- **Reprints in print runs**: Shipping Print Run gains **Reprint** (Check). In a Draft run a parcel that was
+  printed before is refused unless Reprint is ticked; with it, the item's new read-only **Reprint** check is
+  set. Mark as printed comments on each reprinted parcel. "Add all unprinted labels" is unchanged.
+- **Notifications** (`log.notify`): the desk Notification Log helper moved from `labels` so both modules use
+  it; labels still notifies the Notify Role, a missing label file the Shipping Managers.
+
+**Consequences.**
+- Story 09 must skip `voided = 1` parcels (their `next_poll_at` is empty).
+- Story 11 turns `label_voided` into a real outbox event.
+- Story 14's retention removes voided label files; until then they stay for the audit.
+- A carrier that adds `void` later (DHL, phase 2) gets carrier-side voids without core changes.

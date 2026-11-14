@@ -240,8 +240,8 @@ class TestRunContents(PrintRunTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			self.new_run([parcel])
 
-		print_runs.mark_printed(first.name)  # Printed: closed (a reprint, story 08)
-		self.new_run([parcel])
+		print_runs.mark_printed(first.name)  # Printed: closed; printing again is a reprint (story 08)
+		self.new_run([parcel], reprint=True)
 
 	def test_deleting_an_open_run_frees_its_parcels(self):
 		parcel = self.parcel()

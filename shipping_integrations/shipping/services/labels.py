@@ -35,7 +35,7 @@ from ..core.model import ParcelLabel
 from ..core.status import aggregate, assert_transition
 from . import accounts, registry
 from .events import emit
-from .log import log_once, write_log
+from .log import log_once, notify, write_log
 from .requests import build_request
 
 S = LabelStatus
@@ -345,6 +345,11 @@ def _refusal(shipment: str) -> str | None:
 	if status == S.UNKNOWN:
 		return _(
 			"It is not known yet whether the carrier created the label of Shipment {0}. Use Resolve."
+		).format(shipment)
+	if status == S.VOIDED:
+		return _(
+			"The labels of Shipment {0} were voided. Use Duplicate for new label: a new Shipment gets "
+			"new tracking numbers."
 		).format(shipment)
 	if status not in REQUESTABLE:
 		return _("Shipment {0} has label status {1}, so no label can be requested.").format(
@@ -922,24 +927,7 @@ def _comment(doc, message: str) -> None:
 def _notify(doc, subject: str) -> None:
 	"""A desk notification for every enabled user with the notify role of Shipping Settings."""
 	role = frappe.db.get_single_value("Shipping Settings", "notify_role")
-	if not role:
-		return
-	users = frappe.get_all(
-		"Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent", distinct=True
-	)
-	if users:
-		users = frappe.get_all("User", filters={"name": ("in", users), "enabled": 1}, pluck="name")
-	for user in users:
-		frappe.get_doc(
-			{
-				"doctype": "Notification Log",
-				"subject": subject,
-				"for_user": user,
-				"type": "Alert",
-				"document_type": "Shipment",
-				"document_name": doc.name,
-			}
-		).insert(ignore_permissions=True)
+	notify(subject, role=role, doctype="Shipment", name=doc.name)
 
 
 def _commit() -> None:

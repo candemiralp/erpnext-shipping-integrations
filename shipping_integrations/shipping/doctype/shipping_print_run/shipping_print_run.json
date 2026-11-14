@@ -8,6 +8,7 @@
   "company",
   "status",
   "include_return_labels",
+  "reprint",
   "column_break_run",
   "label_count",
   "merged_file",
@@ -43,6 +44,13 @@
    "label": "Include Return Labels",
    "default": "1",
    "description": "In-the-box return labels, each right after its outbound label"
+  },
+  {
+   "default": "0",
+   "description": "Allow labels that were printed before. Each one is marked as a reprint.",
+   "fieldname": "reprint",
+   "fieldtype": "Check",
+   "label": "Reprint"
   },
   {
    "fieldname": "column_break_run",
@@ -92,7 +100,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-14 13:00:00.000000",
+ "modified": "2026-11-14 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Shipping",
  "name": "Shipping Print Run",

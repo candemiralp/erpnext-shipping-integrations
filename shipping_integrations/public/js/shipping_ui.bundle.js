@@ -1,8 +1,8 @@
 // Copyright (c) 2026, Magnatlas and contributors
 // For license information, please see license.txt
 
-// The label flow's shared dialogs (story 06a): Ship with carrier and Print labels. Used by the
-// Delivery Note and Shipment forms and the "Delivery Notes to Ship" report.
+// The label flow's shared dialogs (story 06a): Ship with carrier, Print labels and Reprint (08).
+// Used by the Delivery Note and Shipment forms and the "Delivery Notes to Ship" report.
 frappe.provide("shipping_integrations");
 
 shipping_integrations.DESK = "shipping_integrations.shipping.services.desk";
@@ -184,4 +184,33 @@ shipping_integrations.print_labels = function (method, args, { after } = {}) {
 		});
 		dialog.show();
 	});
+};
+
+// Open a parcel's stored label again and count it as a reprint (story 08). It never asks the carrier
+// for a new label. The tab is opened right away, before the call, so popup blockers allow it.
+shipping_integrations.reprint_label = function (parcel, { after } = {}) {
+	const tab = window.open("", "_blank");
+	return frappe
+		.xcall("shipping_integrations.shipping.services.voiding.reprint", { parcel })
+		.then((result) => {
+			if (result.ok) {
+				if (tab) {
+					tab.location = result.file_url;
+				} else {
+					window.open(result.file_url, "_blank");
+				}
+			} else {
+				tab && tab.close();
+				frappe.msgprint({
+					title: __("Label can't be reprinted"),
+					indicator: "red",
+					message: frappe.utils.escape_html(result.message),
+				});
+			}
+			after && after(result);
+		})
+		.catch((error) => {
+			tab && tab.close();
+			throw error;
+		});
 };

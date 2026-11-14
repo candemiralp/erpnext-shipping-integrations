@@ -7,7 +7,8 @@
  "field_order": [
   "parcel",
   "shipment",
-  "tracking_number"
+  "tracking_number",
+  "reprint"
  ],
  "fields": [
   {
@@ -33,11 +34,19 @@
    "label": "Tracking Number",
    "read_only": 1,
    "in_list_view": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "reprint",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Reprint",
+   "read_only": 1
   }
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-11-14 13:00:00.000000",
+ "modified": "2026-11-14 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Shipping",
  "name": "Shipping Print Run Item",

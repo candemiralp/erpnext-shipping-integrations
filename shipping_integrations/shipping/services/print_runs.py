@@ -1,7 +1,8 @@
 """Print runs (story 07): labels merged into one PDF for the thermal printer, with an audit trail of
 what was printed, when and by whom. Pages are copied as they are; nothing is scaled (ADR-011).
 
-Public API: `print_parcels` (other screens), `create_run`, `add_unprinted`, `build`, `mark_printed`.
+Public API: `print_parcels` (other screens), `create_run`, `add_unprinted`, `build`, `mark_printed`,
+`read_label`, `remove_voided` (story 08).
 """
 
 from io import BytesIO
@@ -9,7 +10,7 @@ from io import BytesIO
 import frappe
 from frappe import _
 from frappe.query_builder import DocType
-from frappe.utils import cint, escape_html, now_datetime
+from frappe.utils import cint, escape_html, format_datetime, now_datetime
 from pypdf import PdfReader, PdfWriter
 
 from ..core.enums import LabelFormat
@@ -35,9 +36,10 @@ def job_id(run: str) -> str:
 # --- Public API
 
 
-def print_parcels(parcels: list[str]) -> dict:
+def print_parcels(parcels: list[str], *, reprint: bool = False) -> dict:
 	"""One merged PDF for `parcels`: the open run with exactly these parcels, else a new one, built
-	now. Returns `{ok, run, file_url, message}`; a failed build is kept as a Failed run."""
+	now. Returns `{ok, run, file_url, message}`; a failed build is kept as a Failed run. `reprint`
+	allows parcels that were printed before (story 08)."""
 	parcels = list(dict.fromkeys(parcels))
 	if not parcels:
 		frappe.throw(_("Select at least one parcel to print."))
@@ -50,18 +52,20 @@ def print_parcels(parcels: list[str]) -> dict:
 					*next(iter(busy.items()))
 				)
 			)
-		run = create_run(parcels).name
+		run = create_run(parcels, reprint=reprint).name
 	return build(run)
 
 
-def create_run(parcels: list[str], *, include_return_labels: bool = True):
-	"""A Draft run for `parcels` (in this order, each outbound parcel followed by its return labels)."""
+def create_run(parcels: list[str], *, include_return_labels: bool = True, reprint: bool = False):
+	"""A Draft run for `parcels` (in this order, each outbound parcel followed by its return labels).
+	`reprint` allows parcels that were printed before; the run marks them as reprints."""
 	company = _company_of(parcels)
 	return frappe.get_doc(
 		{
 			"doctype": RUN,
 			"company": company,
 			"include_return_labels": cint(include_return_labels),
+			"reprint": cint(reprint),
 			"parcels": [{"parcel": parcel} for parcel in _with_returns(parcels, include_return_labels)],
 		}
 	).insert()
@@ -106,16 +110,26 @@ def build(run: str) -> dict:
 	Failed with each parcel named; nothing is thrown, so that state is kept."""
 	doc = frappe.get_doc(RUN, run)
 	if doc.status == "Printed":
-		frappe.throw(_("Print run {0} is already printed; reprints come with story 08.").format(doc.name))
+		frappe.throw(
+			_("Print run {0} is already printed. To print again, create a run with Reprint ticked.").format(
+				doc.name
+			)
+		)
 	if not doc.parcels:
 		frappe.throw(_("Add parcels to print run {0} first.").format(doc.name))
 
-	formats = _label_formats([item.parcel for item in doc.parcels])
+	names = [item.parcel for item in doc.parcels]
+	formats = _label_formats(names)
+	voided = set(
+		frappe.get_all("Shipping Parcel", filters={"name": ("in", names), "voided": 1}, pluck="name")
+	)
 	writer = PdfWriter()
 	problems = []
 	for item in doc.parcels:
 		try:
-			reader = _label_reader(item.parcel)
+			if item.parcel in voided:
+				raise LabelProblem(_("its label is voided"))
+			reader = read_label(item.parcel)
 			_check_size(reader, formats.get(item.parcel))
 		except LabelProblem as exc:
 			problems.append(
@@ -147,7 +161,59 @@ def mark_printed(run: str) -> None:
 			item.parcel,
 			{"printed_at": when, "printed_by": user, "print_count": count + 1},
 		)
+		if item.reprint:
+			frappe.get_doc("Shipping Parcel", item.parcel).add_comment(
+				"Comment",
+				escape_html(
+					_("Reprinted in print run {0} by {1} at {2}").format(
+						doc.name, user, format_datetime(when)
+					)
+				),
+			)
 	doc.db_set({"status": "Printed", "printed_at": when, "printed_by": user}, notify=True)
+
+
+def remove_voided(parcels: list[str]) -> None:
+	"""Take voided `parcels` out of every open run. A Ready run goes back to Draft: its merged PDF
+	still holds the voided labels."""
+	for parcel, run in in_open_runs(parcels).items():
+		doc = frappe.get_doc(RUN, run)
+		frappe.db.delete("Shipping Print Run Item", {"parent": run, "parenttype": RUN, "parcel": parcel})
+		doc.db_set("status", "Draft", notify=True)
+		doc.add_comment(
+			"Comment",
+			escape_html(
+				_(
+					"Parcel {0} was removed: its label was voided. Build the PDF again before printing."
+				).format(parcel)
+			),
+		)
+
+
+def read_label(parcel: str) -> PdfReader:
+	"""The parcel's stored label PDF; `LabelProblem` names what is wrong with it."""
+	url = frappe.db.get_value("Shipping Parcel", parcel, "label_file")
+	if not url:
+		raise LabelProblem(_("it has no label file"))
+	name = frappe.db.get_value(
+		"File", {"file_url": url, "attached_to_doctype": "Shipping Parcel", "attached_to_name": parcel}
+	) or frappe.db.get_value("File", {"file_url": url})
+	if not name:
+		raise LabelProblem(_("its label file {0} is missing").format(url))
+	try:
+		content = frappe.get_doc("File", name).get_content()  # Frappe validates the path
+	except (OSError, frappe.ValidationError):
+		raise LabelProblem(_("its label file {0} can't be read").format(url)) from None
+	if isinstance(content, str):  # get_content decodes files that happen to be valid UTF-8
+		content = content.encode()
+	try:
+		reader = PdfReader(BytesIO(content))
+		pages = len(reader.pages)
+	except Exception as exc:  # pypdf raises many types for a broken file; each becomes a named problem
+		raise LabelProblem(_("its label is not a readable PDF ({0})").format(type(exc).__name__)) from None
+	if not pages:
+		raise LabelProblem(_("its label PDF has no pages"))
+	return reader
 
 
 # --- Queries
@@ -286,31 +352,6 @@ def _label_formats(parcels: list[str]) -> dict[str, str]:
 		.where(parcel.name.isin(parcels))
 		.run()
 	)
-
-
-def _label_reader(parcel: str) -> PdfReader:
-	url = frappe.db.get_value("Shipping Parcel", parcel, "label_file")
-	if not url:
-		raise LabelProblem(_("it has no label file"))
-	name = frappe.db.get_value(
-		"File", {"file_url": url, "attached_to_doctype": "Shipping Parcel", "attached_to_name": parcel}
-	) or frappe.db.get_value("File", {"file_url": url})
-	if not name:
-		raise LabelProblem(_("its label file {0} is missing").format(url))
-	try:
-		content = frappe.get_doc("File", name).get_content()  # Frappe validates the path
-	except (OSError, frappe.ValidationError):
-		raise LabelProblem(_("its label file {0} can't be read").format(url)) from None
-	if isinstance(content, str):  # get_content decodes files that happen to be valid UTF-8
-		content = content.encode()
-	try:
-		reader = PdfReader(BytesIO(content))
-		pages = len(reader.pages)
-	except Exception as exc:  # pypdf raises many types for a broken file; each becomes a named problem
-		raise LabelProblem(_("its label is not a readable PDF ({0})").format(type(exc).__name__)) from None
-	if not pages:
-		raise LabelProblem(_("its label PDF has no pages"))
-	return reader
 
 
 def _check_size(reader: PdfReader, label_format: str | None) -> None:
