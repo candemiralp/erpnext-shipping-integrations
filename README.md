@@ -237,7 +237,10 @@ ERPNext must already be on the bench.
   - **Printing.** Print the PDF on the 10x15 printer at **100% scale** (no "fit to page"); PostNL
     forbids scaling labels. Check a test print scans before going live.
 - **Shipping Parcel** (read-only). One record per physical box, created by the label workflow:
-  tracking number, label, status. Nobody creates or edits parcels by hand.
+  tracking number, label, status. Nobody creates or edits parcels by hand. A **Shipping Manager**
+  can delete a parcel that has no tracking number or label, or any parcel of a **cancelled**
+  Shipment (its label file is deleted with it). To clean up a labelled Shipment, cancel it, delete
+  its parcels, then delete the Shipment. Deleting doesn't cancel anything at the carrier.
 
 ### Development
 

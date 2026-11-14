@@ -613,3 +613,21 @@ sandbox acceptance run decides.
   - how the label prints `-3` / `bus 3` additions.
 - Story 08 has no carrier-side void for PostNL. Story 09 maps `partnerBarcode` and needs Shipping Status
   "by reference" for the new S10 prefixes (changelog 2026-03-10).
+
+---
+
+## ADR-009: Deleting Shipping Parcels (2026-11-14)
+
+**Context.** ADR-006 made Shipping Parcel read-only for everyone, so test parcels and the parcels of
+cancelled Shipments couldn't be removed. A Shipment can't be deleted while parcels link to it.
+
+**Decision.** This supersedes the "no delete" part of ADR-006:
+- **Shipping Manager** gets `delete` on Shipping Parcel. Shipping User still has no delete.
+- `on_trash` allows the delete only when the parcel has no tracking number and no label (nothing exists
+  at the carrier), or when its Shipment is cancelled.
+- Otherwise it refuses. The label workflow depends on the parcel's reserved barcode, label and tracking
+  number, and deleting them could lead to a second label or lose one that can't be recovered.
+- Frappe deletes the attached label file with the parcel.
+
+**Consequences.** Cleanup order: cancel the Shipment, delete its parcels, delete the Shipment. Deleting
+never cancels or voids anything at the carrier (story 08).
