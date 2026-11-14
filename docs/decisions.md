@@ -743,7 +743,8 @@ Notes that never ship get a manual "No shipment needed" mark.
     Label failed, Labelled not printed, Printed (every label printed), Label voided (story 08), Not
     required.
   - The default "To do" hides Printed, Not required and Label voided.
-- **Shared dialogs** (`public/js/shipping_ui.js`, `app_include_js`): Ship with carrier and the print
+- **Shared dialogs** (`public/js/shipping_ui.bundle.js`, `app_include_js`, built with `bench build` so its
+  URL is content-hashed and browsers never run a stale copy): Ship with carrier and the print
   dialog (Open PDF, Mark as printed), used by the Delivery Note form, the Shipment form and the report.
 - **"No shipment needed"**: Delivery Note custom field `si_no_shipment_needed` (Check, read-only,
   `allow_on_submit`, `no_copy`). It's set only through `mark_no_shipment_needed`, which needs a Shipping

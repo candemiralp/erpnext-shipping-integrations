@@ -180,7 +180,7 @@ CUSTOM_FIELDS = {
 			"fieldname": "si_no_shipment_needed",
 			"fieldtype": "Check",
 			"label": "No Shipment Needed",
-			"description": "Customer pickup or own delivery: no carrier label (story 06a).",
+			"description": "Customer pickup or own delivery: no carrier label.",
 			"read_only": 1,
 			"allow_on_submit": 1,
 			"no_copy": 1,

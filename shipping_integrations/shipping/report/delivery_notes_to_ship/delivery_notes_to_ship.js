@@ -81,7 +81,7 @@
 				if (!action) {
 					return "";
 				}
-				return `<button class="btn btn-xs btn-default si-desk-action" data-action="${action}"
+				return `<button class="btn btn-xs btn-default si-desk-action" data-si-action="${action}"
 					data-delivery-note="${escape(data.delivery_note)}" data-shipment="${escape(
 					data.shipment
 				)}">${escape(label)}</button>`;
@@ -143,7 +143,12 @@
 			$(report.page.wrapper)
 				.off("click.si-desk")
 				.on("click.si-desk", ".si-desk-action", (event) => {
-					const { action, deliveryNote, shipment } = event.currentTarget.dataset;
+					// Not `data-action`: Frappe pages reserve that attribute for their own actions.
+					const {
+						siAction: action,
+						deliveryNote,
+						shipment,
+					} = event.currentTarget.dataset;
 					if (action === "ship") {
 						shipping_integrations.ship_dialog(deliveryNote, {
 							route: false,

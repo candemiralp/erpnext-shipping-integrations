@@ -234,6 +234,7 @@ def desk_rows(filters: dict) -> list[dict]:
 			"customer",
 			"customer_name",
 			"shipping_address_name",
+			"customer_address",
 			"si_no_shipment_needed",
 		],
 		order_by="posting_date desc, name desc",
@@ -242,15 +243,12 @@ def desk_rows(filters: dict) -> list[dict]:
 	names = [note.name for note in notes]
 	shipments = _active_shipments(names)
 	counts = _parcel_counts([shipment.name for shipment in shipments.values()])
+	# The delivery address as ERPNext's Shipment mapper picks it: shipping address, else customer address.
+	address_of = {note.name: note.shipping_address_name or note.customer_address for note in notes}
 	countries = dict(
 		frappe.get_all(
 			"Address",
-			filters={
-				"name": (
-					"in",
-					list({note.shipping_address_name for note in notes if note.shipping_address_name}),
-				)
-			},
+			filters={"name": ("in", list({a for a in address_of.values() if a}))},
 			fields=["name", "country"],
 			as_list=True,
 		)
@@ -272,7 +270,7 @@ def desk_rows(filters: dict) -> list[dict]:
 				"posting_date": note.posting_date,
 				"customer": note.customer,
 				"customer_name": note.customer_name,
-				"country": countries.get(note.shipping_address_name),
+				"country": countries.get(address_of[note.name]),
 				"status": status,
 				"shipment": shipment.name if shipment else None,
 				"tracking_number": shipment.awb_number if shipment else None,

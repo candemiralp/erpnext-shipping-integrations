@@ -27,8 +27,9 @@ required_apps = ["erpnext"]
 # include js, css files in header of desk.html
 # app_include_css = "/assets/shipping_integrations/css/shipping_integrations.css"
 # app_include_js = "/assets/shipping_integrations/js/shipping_integrations.js"
-# The label flow's shared dialogs (story 06a), used by forms and the shipping desk report.
-app_include_js = ["/assets/shipping_integrations/js/shipping_ui.js"]
+# The label flow's shared dialogs (story 06a), used by forms and the shipping desk report. A bundle,
+# so `bench build` gives it a content-hashed URL and browsers never keep a stale copy.
+app_include_js = ["shipping_ui.bundle.js"]
 
 # include js, css files in header of web template
 # web_include_css = "/assets/shipping_integrations/css/shipping_integrations.css"

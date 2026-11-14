@@ -91,6 +91,14 @@ shipping_integrations.ship_dialog = function (delivery_note, { route = true, aft
 	});
 };
 
+// Shipments whose label job was just queued, so the form keeps watching until the job has run
+// (it may not have started when the form loads). Per page session, forgotten after 2 minutes.
+const expected_labels = {};
+shipping_integrations.expect_label = (shipment) => (expected_labels[shipment] = Date.now());
+shipping_integrations.label_expected = (shipment) =>
+	Date.now() - (expected_labels[shipment] || 0) < 120000;
+shipping_integrations.label_done = (shipment) => delete expected_labels[shipment];
+
 // ERPNext stores parcel weights with one decimal: round up, so a label never understates the weight.
 function per_box(total_kg, boxes) {
 	return Math.ceil((total_kg / boxes) * 10 - 1e-9) / 10;
@@ -117,6 +125,9 @@ shipping_integrations.show_ship_result = function (result, { route = true } = {}
 			frappe.show_alert({ message: result.message, indicator: "green" });
 		}
 	};
+	if (result.queued) {
+		shipping_integrations.expect_label(result.shipment);
+	}
 	if (route) {
 		frappe.set_route("Form", "Shipment", result.shipment).then(show);
 	} else {

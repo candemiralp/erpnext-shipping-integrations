@@ -19,7 +19,7 @@ def columns() -> list[dict]:
 			"label": _("Delivery Note"),
 			"fieldtype": "Link",
 			"options": "Delivery Note",
-			"width": 170,
+			"width": 190,
 		},
 		{"fieldname": "posting_date", "label": _("Date"), "fieldtype": "Date", "width": 100},
 		{"fieldname": "customer_name", "label": _("Customer"), "fieldtype": "Data", "width": 170},

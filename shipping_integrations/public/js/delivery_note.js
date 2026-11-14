@@ -29,8 +29,10 @@ frappe.ui.form.on("Delivery Note", {
 							frm.reload_doc();
 						});
 
-				frm.dashboard.add_indicator(
-					__("Shipping: {0}", [__(info.status)]),
+				// The intro shows on every tab; the form dashboard only on Connections (v15).
+				const reason = info.label_error ? `: ${info.label_error}` : "";
+				frm.set_intro(
+					frappe.utils.escape_html(__("Shipping: {0}", [__(info.status)]) + reason),
 					indicator(info.status)
 				);
 				if (info.shipment) {

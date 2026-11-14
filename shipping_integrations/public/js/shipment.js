@@ -41,9 +41,17 @@ frappe.ui.form.on("Shipment", {
 					shipment: frm.doc.name,
 					...args,
 				})
-				.then(() => frm.reload_doc());
+				.then(() => {
+					if (method === "create_label" || method === "resolve") {
+						shipping_integrations.expect_label(frm.doc.name);
+					}
+					frm.reload_doc();
+				});
 
-		if (["NOT_REQUESTED", "FAILED"].includes(status)) {
+		if (
+			["NOT_REQUESTED", "FAILED"].includes(status) &&
+			!shipping_integrations.label_expected(frm.doc.name)
+		) {
 			frm.add_custom_button(__("Create label"), () => call("create_label"));
 		}
 		if (status !== "UNKNOWN") {
@@ -103,7 +111,13 @@ const LABEL_STATUS = {
 };
 
 function show_label_status(frm) {
-	const [color, title] = LABEL_STATUS[frm.doc.si_label_status] || [];
+	// Just requested, but the job hasn't started: show it as running already.
+	const status =
+		frm.doc.si_label_status === "NOT_REQUESTED" &&
+		shipping_integrations.label_expected(frm.doc.name)
+			? "REQUESTED"
+			: frm.doc.si_label_status;
+	const [color, title] = LABEL_STATUS[status] || [];
 	if (!color || frm.doc.docstatus !== 1) {
 		frm.set_intro("");
 		return;
@@ -112,27 +126,42 @@ function show_label_status(frm) {
 	frm.set_intro(frappe.utils.escape_html(title + reason), color);
 }
 
-// Realtime `doc_update` reloads the form when the label job finishes; this poll covers a missing
-// socket connection (every 3 s, at most 2 minutes).
+// Realtime `doc_update` reloads the form when the label job changes the Shipment, but only with a
+// working socket connection. This poll does it regardless: while REQUESTED, and right after a label
+// was requested but the job hasn't started (every 3 s, at most 2 minutes). It compares `modified`,
+// so a quick FAILED → REQUESTED → FAILED retry isn't missed.
 function watch_label_job(frm) {
 	clearInterval(frm.__si_label_watch);
-	if (frm.doc.si_label_status !== "REQUESTED") {
+	const name = frm.doc.name;
+	const expected = shipping_integrations.label_expected(name);
+	if (frm.doc.si_label_status !== "REQUESTED" && !expected) {
 		return;
 	}
-	const name = frm.doc.name;
+	if (["LABELLED", "UNKNOWN"].includes(frm.doc.si_label_status)) {
+		shipping_integrations.label_done(name);
+		return;
+	}
+	const modified = frm.doc.modified;
 	let tries = 0;
 	frm.__si_label_watch = setInterval(() => {
 		const [view, doctype, docname] = frappe.get_route();
 		if (++tries > 40 || view !== "Form" || doctype !== "Shipment" || docname !== name) {
 			clearInterval(frm.__si_label_watch);
+			shipping_integrations.label_done(name);
 			return;
 		}
-		frappe.db.get_value("Shipment", name, "si_label_status").then(({ message }) => {
-			if (message && message.si_label_status !== "REQUESTED") {
+		frappe.db
+			.get_value("Shipment", name, ["si_label_status", "modified"])
+			.then(({ message }) => {
+				if (!message || message.modified === modified) {
+					return;
+				}
 				clearInterval(frm.__si_label_watch);
+				if (message.si_label_status !== "REQUESTED") {
+					shipping_integrations.label_done(name);
+				}
 				frm.reload_doc();
-			}
-		});
+			});
 	}, 3000);
 }
 
@@ -162,16 +191,22 @@ function show_labels(frm) {
 		});
 }
 
+const LINK = "text-decoration: underline"; // the desk theme draws table links like plain text
+
 function labels_html(parcels) {
 	const escape = frappe.utils.escape_html;
 	const rows = parcels.map((p) => {
 		const tracking = p.tracking_url
-			? `<a href="${escape(p.tracking_url)}" target="_blank" rel="noopener">${escape(
+			? `<a href="${escape(
+					p.tracking_url
+			  )}" target="_blank" rel="noopener" style="${LINK}">${escape(
 					p.tracking_number || ""
 			  )}</a>`
 			: escape(p.tracking_number || "");
 		const label = p.label_file
-			? `<a href="${escape(p.label_file)}" target="_blank">${__("Open label")}</a>`
+			? `<a href="${escape(p.label_file)}" target="_blank" style="${LINK}">${__(
+					"Open label"
+			  )}</a>`
 			: `<span class="text-muted">${__("No label")}</span>`;
 		const printed = p.voided
 			? `<span class="indicator-pill red">${__("Voided")}</span>`
@@ -189,7 +224,9 @@ function labels_html(parcels) {
 			<td>${escape(p.status || "")}</td>
 			<td>${printed}</td>
 			<td>${label}</td>
-			<td><a href="/app/shipping-parcel/${encodeURIComponent(p.name)}">${escape(p.name)}</a></td>
+			<td><a href="/app/shipping-parcel/${encodeURIComponent(p.name)}" style="${LINK}">${escape(
+			p.name
+		)}</a></td>
 		</tr>`;
 	});
 	return `<table class="table table-sm" style="margin: 0">
