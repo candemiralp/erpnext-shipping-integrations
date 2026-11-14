@@ -407,6 +407,7 @@ def _fail(doc, exc: BaseException, stage: str) -> None:
 	else:
 		message, retry_at = _failure_message(doc, exc, stage)
 		_set_status(doc, S.FAILED, si_label_error=message, si_label_next_attempt_at=retry_at)
+		emit("label_failed", doc.name, extra={"will_retry": bool(retry_at)})
 	_comment(doc, message)
 	_commit()
 
@@ -646,7 +647,8 @@ def _persist(
 		status="Booked",
 	)
 	tracking.schedule_first_poll([parcel.name for parcel in parcels.values()], carrier)
-	emit("label_created", doc.name)
+	for index in sorted(parcels):
+		emit("label_created", doc.name, parcels[index].name)  # one event per parcel (ADR-016)
 	numbers = ", ".join(parcels[index].tracking_number for index in sorted(parcels))
 	_comment(doc, _("Label created with {0}: {1}").format(carrier_title, numbers))
 

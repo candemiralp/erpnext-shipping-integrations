@@ -6,7 +6,13 @@ from shipping_integrations.shipping.tests.utils import make_user
 
 SHIPPING_USER = "si-shipping-user@example.com"
 SHIPPING_MANAGER = "si-shipping-manager@example.com"
-DOCTYPES = ("Carrier Account", "Shipping Log", "Shipping Settings")
+DOCTYPES = (
+	"Carrier Account",
+	"Shipping Log",
+	"Shipping Settings",
+	"Shipping Event",
+	"Shipping Event Delivery",
+)
 
 
 class TestPermissions(FrappeTestCase):
@@ -40,6 +46,12 @@ class TestPermissions(FrappeTestCase):
 		for ptype in ("write", "create"):
 			with self.subTest(ptype=ptype):
 				self.assertFalse(frappe.has_permission("Shipping Log", ptype, user=SHIPPING_MANAGER))
+
+	def test_outbox_is_read_only_in_the_ui(self):
+		for doctype in ("Shipping Event", "Shipping Event Delivery"):
+			for ptype in ("write", "create", "delete"):
+				with self.subTest(doctype=doctype, ptype=ptype):
+					self.assertFalse(frappe.has_permission(doctype, ptype, user=SHIPPING_MANAGER))
 
 	def test_only_the_manager_deletes_shipping_logs(self):
 		self.assertTrue(frappe.has_permission("Shipping Log", "delete", user=SHIPPING_MANAGER))

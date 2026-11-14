@@ -2,7 +2,7 @@
 
 import dataclasses
 from io import BytesIO
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import frappe
 from frappe.utils import add_to_date, get_datetime, now_datetime
@@ -239,7 +239,7 @@ class TestHappyPath(LabelTestCase):
 			(number, f"fake_labels:{number}", "fake_labels", "CREATED", "L1"),
 		)
 		self.assertEqual(parcel.weight_kg, 1.5)
-		self.emit.assert_called_once_with("label_created", name)
+		self.emit.assert_called_once_with("label_created", name, parcel.name)
 		self.assertIn(number, self.comments(name))
 
 	def test_label_files_are_private(self):
@@ -344,6 +344,7 @@ class TestFailures(LabelTestCase):
 			frappe.db.exists("Shipping Log", {"reference_name": name, "operation": "label_create"})
 		)
 		self.assertEqual(self.parcels(name), [])
+		self.emit.assert_called_once_with("label_failed", name, extra={"will_retry": False})
 
 		labels.sweep()  # a data problem is never retried automatically
 		self.assertEqual(self.enqueued(), [])
@@ -395,6 +396,7 @@ class TestFailures(LabelTestCase):
 		self.assertIn("Temporary", doc.si_label_error)
 		retry_at = get_datetime(doc.si_label_next_attempt_at)
 		self.assertAlmostEqual((retry_at - now_datetime()).total_seconds(), 600, delta=60)
+		self.emit.assert_called_once_with("label_failed", name, extra={"will_retry": True})
 
 		labels.sweep()
 		self.assertEqual(self.enqueued(), [])  # not due yet
@@ -465,8 +467,8 @@ class TestUnknown(LabelTestCase):
 		self.assertEqual(SCRIPT.lookups, 1)
 		self.assertEqual(len(SCRIPT.requests), 1)  # no second label call
 		self.assert_status(name, S.LABELLED)
-		self.assertEqual(len(self.parcels(name)), 1)
-		self.emit.assert_called_once_with("label_created", name)
+		(parcel,) = self.parcels(name)
+		self.emit.assert_called_once_with("label_created", name, parcel.name)
 
 	def test_not_found_goes_back_to_not_requested(self):
 		name = self.ambiguous()
@@ -696,7 +698,9 @@ class TestExternalLabels(LabelTestCase):
 		self.assertEqual({p.tracking_url for p in parcels}, {"https://track.example.com/ext"})
 		for parcel in parcels:
 			self.assertEqual(frappe.db.get_value("File", {"file_url": parcel.label_file}, "is_private"), 1)
-		self.emit.assert_called_once_with("label_created", name)
+		self.assertEqual(
+			self.emit.call_args_list, [call("label_created", name, parcel.name) for parcel in parcels]
+		)
 		self.assertEqual(SCRIPT.requests, [])
 
 	def test_carrier_code_kept_for_tracking(self):
