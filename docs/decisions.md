@@ -645,3 +645,59 @@ not in the log. Rows still can't be created or edited in the desk.
 
 **Consequences.** A deleted row is gone for good: the redacted request/response of that call can't be
 recovered. The retention job is unchanged.
+
+---
+
+## ADR-011: Print runs (story 07, 2026-11-14)
+
+**Context.** Story 07 merges label PDFs into one file for the VEVOR thermal printer, with an audit trail
+of what was printed and by whom. It assumes "100x150 / 4x6" labels and leaves open how runs are
+started, how failures surface, and how the later label-UX work (06a) prints.
+
+**Verification.**
+- `pypdf` 6.21.4 is pinned by Frappe (`apps/frappe/pyproject.toml`), so it's not a new dependency.
+- The real PostNL sandbox label (story 06, SHIPMENT-00001) is **one page, 297.64 × 419.53 pt =
+  105 × 148 mm**, no rotation. That is ISO **A6**, not 100 × 150 mm.
+
+**Decision.**
+- **`PDF_A6_PORTRAIT` means 105 × 148 mm**, checked at **±3 mm** on every page, after `/Rotate` is
+  applied (a landscape page fails). The story's "100x150" would have rejected every PostNL label. The
+  size table lives in `services/print_runs.py` next to `LabelFormat`.
+- **Pages are copied unchanged** (`PdfWriter.append`): no scaling, rotation or re-rendering.
+- **Company** of a parcel = the company of its Shipment's Carrier Account (also correct for returns,
+  whose pickup side is the customer).
+- **Order**: the parcels table order. With `include_return_labels`, each outbound parcel is followed
+  by the parcels of return Shipments whose `si_return_against` is its Shipment (story 12 fills them).
+- **Eligible parcel**: has a label file, `voided = 0`, `printed_at` empty for "Add all unprinted
+  labels", and not in another **open** run (Draft or Ready), checked in `validate`. A run can't hold the
+  same parcel twice.
+- **Status**: `Draft → Ready | Failed` by Build, `Ready → Printed` by Mark as printed, `Failed → Ready`
+  by building again. Only a Draft's parcels can change. Printed is final (reprints are story 08).
+  Deleting a Draft, Ready or Failed run frees its parcels.
+- **Failures don't throw.** A build that fails sets `Failed`, comments with each parcel and the reason,
+  and returns `{ok: False, message}`. Throwing from a whitelisted call would roll back the Failed state
+  and the comment.
+- **Background builds**: more than 20 labels → `frappe.enqueue` with job id
+  `si_print_run::<run>`, `deduplicate`, after commit.
+- **Mark as printed** sets `printed_at`/`printed_by` on the run and on each parcel, and
+  `print_count += 1` on each parcel. **Shipping Parcel gains `printed_by`** (Link User), because the story
+  asks "by whom" per parcel.
+- **Entry point for other screens** (06a): `print_runs.print_parcels(parcels)` reuses the open run with
+  exactly those parcels, or creates one, builds it inline and returns `{ok, run, file_url, message}`. A
+  parcel already in another open run is refused, with that run named.
+- **Open label** on the parcel form opens the parcel's own private label file. It's a view, not a
+  printed record: only a print run records printing.
+- **Permissions**:
+  - Shipping User: read, create and print every run; write and delete only their own runs (`if_owner`).
+  - Shipping Manager: everything.
+  - Build and Mark as printed need write permission on the run.
+  - The merged file is private and attached to the run, so opening it needs read permission on the run.
+- **Shipping Log rows never block a delete** (`ignore_links_on_delete` hook). A failed build writes a log
+  row that refers to the run, and Frappe would otherwise refuse to delete that run, a Shipment or a
+  Carrier Account with log rows. The row keeps the reference as plain text.
+
+**Consequences.**
+- Printing at 100% on 100 mm wide paper cuts about 2.5 mm off each side of an A6 label. The README
+  tells operators to check a test print.
+- Story 08 adds reprints (a printed parcel in a new run). Story 12 fills return parcels.
+- Story 06a calls `print_parcels`.

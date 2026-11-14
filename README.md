@@ -242,6 +242,31 @@ ERPNext must already be on the bench.
   can delete a parcel that has no tracking number or label, or any parcel of a **cancelled**
   Shipment (its label file is deleted with it). To clean up a labelled Shipment, cancel it, delete
   its parcels, then delete the Shipment. Deleting doesn't cancel anything at the carrier.
+  **Open label** on the parcel shows its label PDF. That only views the label; printing is recorded
+  through print runs.
+- **Print runs** (Shipping User and Manager). Many labels merged into one PDF, so a whole batch prints
+  in one dialog on the thermal printer, and each parcel records when it was printed and by whom.
+  - **Start a run**: in the Shipment list, select Shipments and use **Actions → Create print run**
+    (their unprinted labels). Or create a run and use **Add all unprinted labels** (every unprinted,
+    non-voided label of the company).
+  - **Build PDF** checks every label and merges them in the run's order, pages unchanged. Runs of more
+    than 20 labels are built in the background. With **Include Return Labels**, an in-the-box return
+    label follows its outbound label (from story 12).
+  - **Open / Print** opens the merged PDF. After printing, **Mark as printed** records the time and the
+    user on the run and on every parcel. A printed run is final; reprints come with story 08.
+  - **Failed**: a label that is missing, unreadable or the wrong size fails the run. The comment names
+    each parcel and the reason. Fix it, or remove the parcel (only a Draft run can change), and build
+    again.
+  - A parcel can be in only one open (Draft or Ready) run. Delete a run you don't need to free its
+    parcels. Printed runs can be deleted only by a Shipping Manager.
+  - Shipping Users see every run but change and delete only their own.
+- **Thermal printer (VEVOR) operator notes.**
+  - Driver paper size **100x150 mm (4x6")**, scale **100% / actual size** (never "fit to page"),
+    browser margins **none**, headers and footers **off**.
+  - PostNL labels are **A6 (105 × 148 mm)**: on 100 mm paper about 2.5 mm is cut off each side. Check a
+    test print: the whole barcode and address must be on the label. Test-scan the first label of each
+    new label format with a phone.
+  - Labels must be A6 portrait within 3 mm; any other size fails the print run, so it's never scaled.
 
 ### Development
 
