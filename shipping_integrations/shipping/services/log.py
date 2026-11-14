@@ -14,7 +14,7 @@ from redis.exceptions import RedisError
 from ..http.client import CallRecord
 from ..http.redaction import REDACTED, redact, truncate
 
-__all__ = ["delete_old_logs", "log_call", "log_once", "redact", "write_log"]
+__all__ = ["delete_old_logs", "log_call", "log_once", "notify", "redact", "write_log"]
 
 LOG_ONCE_SECONDS = 6 * 60 * 60
 DEFAULT_RETENTION_DAYS = 90
@@ -101,6 +101,28 @@ def log_once(kind: str, key: str, **kw) -> bool:
 	kw.setdefault("outcome", "Failure")
 	write_log(operation=kind, **kw)
 	return True
+
+
+def notify(subject: str, *, role: str | None, doctype: str, name: str) -> None:
+	"""A desk notification (type Alert) about `doctype` `name` for every enabled user with `role`."""
+	if not role:
+		return
+	users = frappe.get_all(
+		"Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent", distinct=True
+	)
+	if users:
+		users = frappe.get_all("User", filters={"name": ("in", users), "enabled": 1}, pluck="name")
+	for user in users:
+		frappe.get_doc(
+			{
+				"doctype": "Notification Log",
+				"subject": subject,
+				"for_user": user,
+				"type": "Alert",
+				"document_type": doctype,
+				"document_name": name,
+			}
+		).insert(ignore_permissions=True)
 
 
 def delete_old_logs() -> None:

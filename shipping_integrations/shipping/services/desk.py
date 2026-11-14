@@ -172,7 +172,7 @@ def print_shipments(shipments: list[str]) -> dict:
 		pluck="name",
 	)
 	if not parcels:
-		# Printed labels are skipped: reprints come with story 08.
+		# Printed labels are skipped: a reprint is Reprint on the label (story 08).
 		frappe.throw(_("Nothing to print: the labels are printed already or don't exist yet."))
 	order = {name: position for position, name in enumerate(shipments)}
 	shipment_of = dict(

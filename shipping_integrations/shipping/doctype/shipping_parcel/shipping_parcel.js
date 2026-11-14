@@ -9,5 +9,13 @@ frappe.ui.form.on("Shipping Parcel", {
 				window.open(frm.doc.label_file, "_blank")
 			);
 		}
+		// The stored label again, counted as a reprint; never a new barcode (story 08).
+		if (frm.doc.label_file && !frm.doc.voided) {
+			frm.add_custom_button(__("Reprint label"), () =>
+				shipping_integrations.reprint_label(frm.doc.name, {
+					after: () => frm.reload_doc(),
+				})
+			);
+		}
 	},
 });

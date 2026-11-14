@@ -180,6 +180,7 @@ doc_events = {
 	"Shipment": {
 		"validate": "shipping_integrations.shipping.services.shipments.validate",
 		"before_submit": "shipping_integrations.shipping.services.shipments.before_submit",
+		"before_cancel": "shipping_integrations.shipping.services.voiding.before_cancel",
 	},
 	"Address": {
 		"validate": "shipping_integrations.shipping.services.addresses.validate",

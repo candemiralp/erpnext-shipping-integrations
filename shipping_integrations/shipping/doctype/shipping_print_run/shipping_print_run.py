@@ -41,7 +41,7 @@ class ShippingPrintRun(Document):
 			for row in frappe.get_all(
 				"Shipping Parcel",
 				filters={"name": ("in", names)},
-				fields=["name", "shipment", "tracking_number", "label_file", "voided"],
+				fields=["name", "shipment", "tracking_number", "label_file", "voided", "printed_at"],
 			)
 		}
 		companies = print_runs.parcel_companies(names)
@@ -61,6 +61,10 @@ class ShippingPrintRun(Document):
 				problems.append(_("{0} has no label").format(where))
 			if parcel.voided:
 				problems.append(_("{0} is voided").format(where))
+			if self.status == "Draft":  # a reprint is decided while the parcels can still change
+				item.reprint = 1 if parcel.printed_at else 0
+				if item.reprint and not self.reprint:
+					problems.append(_("{0} was printed before; tick Reprint to print it again").format(where))
 			if companies.get(item.parcel) != self.company:
 				problems.append(_("{0} belongs to another company").format(where))
 			if item.parcel in busy:

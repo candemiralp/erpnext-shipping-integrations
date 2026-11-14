@@ -233,7 +233,8 @@ ERPNext must already be on the bench.
     - After a timeout the Shipment is UNKNOWN, and Resolve sends the same barcodes again. PostNL accepts
       a pre-announcement for a barcode until it is scanned, so no second set of parcels is created.
       This is still to be confirmed in the sandbox (ADR-008).
-    - PostNL can't cancel a label; story 08 covers void.
+    - PostNL can't cancel a label. **Void labels** voids it in ERPNext only: destroy the printed label.
+      Whether unused labels are free is still to be confirmed with PostNL (ADR-013).
     - Each parcel gets a tracking URL on `jouw.postnl.nl`.
   - **Printing.** Print the PDF on the 10x15 printer at **100% scale** (no "fit to page"); PostNL
     forbids scaling labels. Check a test print scans before going live.
@@ -243,7 +244,8 @@ ERPNext must already be on the bench.
   Shipment (its label file is deleted with it). To clean up a labelled Shipment, cancel it, delete
   its parcels, then delete the Shipment. Deleting doesn't cancel anything at the carrier.
   **Open label** on the parcel shows its label PDF. That only views the label; printing is recorded
-  through print runs.
+  through print runs. **Reprint label** opens the stored label again and counts it as a print (see
+  *Void and reprint*).
 - **Shipping from the Delivery Note** (story 06a). The normal flow is Delivery Note → **Ship with
   carrier** → the Shipment shows its label → **Print labels**.
   - **Ship with carrier** (submitted Delivery Note). Choose the Carrier Account and service (defaults
@@ -255,7 +257,8 @@ ERPNext must already be on the bench.
   - On the **Shipment**:
     - While the label is created, it says *Creating label…* and updates by itself.
     - When the label failed, the reason is shown at the top.
-    - The **Labels** section lists each parcel: tracking link, status, printed or not, and **Open label**.
+    - The **Labels** section lists each parcel: tracking link, status, printed or not, **Open label**,
+      and **Reprint** for a printed label.
     - **Print labels** prints the unprinted labels as one PDF (a print run). Afterwards, confirm with
       **Mark as printed**.
     - **Connections** list the parcels.
@@ -277,13 +280,36 @@ ERPNext must already be on the bench.
     than 20 labels are built in the background. With **Include Return Labels**, an in-the-box return
     label follows its outbound label (from story 12).
   - **Open / Print** opens the merged PDF. After printing, **Mark as printed** records the time and the
-    user on the run and on every parcel. A printed run is final; reprints come with story 08.
+    user on the run and on every parcel. A printed run is final.
+  - **Reprints**: a label that was printed before is only accepted in a run with **Reprint** ticked.
+    Such parcels are marked as reprints in the run, and Mark as printed comments on each of them.
   - **Failed**: a label that is missing, unreadable or the wrong size fails the run. The comment names
     each parcel and the reason. Fix it, or remove the parcel (only a Draft run can change), and build
     again.
   - A parcel can be in only one open (Draft or Ready) run. Delete a run you don't need to free its
     parcels. Printed runs can be deleted only by a Shipping Manager.
   - Shipping Users see every run but change and delete only their own.
+- **Void and reprint** (story 08).
+  - **Void labels** (Shipment → Label, Shipping role and write permission): for labels that won't be
+    used. Give a reason.
+    - Only while the label status is LABELLED and no parcel has been scanned by the carrier (CREATED or
+      PRE_ANNOUNCED). A parcel the carrier has already scanned can't be voided: create a return instead.
+    - Carriers that can void get a void call per parcel. Carriers that can't (PostNL, External) are
+      voided here only, and the comment says to destroy the printed labels.
+    - When every parcel is voided, the Shipment shows *Labels voided*; its parcels leave open print
+      runs (a Ready run goes back to Draft) and tracking stops. When the carrier refuses some parcels,
+      the Shipment stays LABELLED, the comment lists them, and **Void labels** can be pressed again.
+    - Every attempt is in the Shipping Log (operation `label_void`).
+  - **Duplicate for new label** (on a voided Shipment): cancels the voided Shipment and opens a draft
+    copy with the same Delivery Notes, addresses and parcels. Check the parcels, submit, and create the
+    label. The new Shipment gets new tracking numbers; a voided number is never used again.
+  - **Cancel** a Shipment only after its labels are voided ("Void the labels first").
+  - **Reprint label** (parcel form, or Reprint in the Shipment's Labels section, read permission): opens
+    the stored label PDF again. It never asks the carrier for a new label, so the barcode stays the
+    same. The print count goes up and a comment records who and when. Voided labels can't be
+    reprinted. When the stored file is missing, it says so and notifies the Shipping Managers; don't
+    request a new label then, because that creates a new barcode.
+  - Voided label files stay until the retention cleanup (story 14), for the audit.
 - **Thermal printer (VEVOR) operator notes.**
   - Driver paper size **100x150 mm (4x6")**, scale **100% / actual size** (never "fit to page"),
     browser margins **none**, headers and footers **off**.

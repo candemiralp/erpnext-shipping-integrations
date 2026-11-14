@@ -35,6 +35,7 @@ frappe.ui.form.on("Shipment", {
 			return;
 		}
 		const status = frm.doc.si_label_status || "NOT_REQUESTED";
+		add_void_buttons(frm, status);
 		const call = (method, args = {}) =>
 			frappe
 				.xcall(`shipping_integrations.shipping.services.labels.${method}`, {
@@ -81,6 +82,81 @@ frappe.ui.form.on("Shipment", {
 	},
 });
 
+// --- Void and duplicate (story 08)
+
+const VOIDING = "shipping_integrations.shipping.services.voiding";
+
+function add_void_buttons(frm, status) {
+	const shipping_role =
+		frappe.user.has_role("Shipping User") || frappe.user.has_role("Shipping Manager");
+	if (status === "LABELLED" && shipping_role) {
+		frm.add_custom_button(__("Void labels"), () => void_dialog(frm), __("Label"));
+	}
+	if (status === "VOIDED" && frappe.model.can_create("Shipment")) {
+		frm.add_custom_button(__("Duplicate for new label"), () =>
+			frappe.confirm(
+				__(
+					"This cancels {0} and creates a draft copy with the same Delivery Notes, addresses and parcels. The copy gets new tracking numbers. Continue?",
+					[frm.doc.name]
+				),
+				() =>
+					frappe
+						.xcall(`${VOIDING}.duplicate`, { shipment: frm.doc.name })
+						.then((name) => frappe.set_route("Form", "Shipment", name))
+			)
+		).addClass("btn-primary");
+	}
+}
+
+function void_dialog(frm) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Void labels"),
+		fields: [
+			{
+				fieldtype: "HTML",
+				options: `<p>${__(
+					"Only for labels that won't be used. A parcel the carrier has already scanned can't be voided; create a return instead."
+				)}</p>`,
+			},
+			{ fieldname: "reason", fieldtype: "Small Text", label: __("Reason"), reqd: 1 },
+		],
+		primary_action_label: __("Void labels"),
+		primary_action({ reason }) {
+			dialog.hide();
+			frappe.xcall(`${VOIDING}.void`, { shipment: frm.doc.name, reason }).then((result) => {
+				if (result.failed.length) {
+					const lines = result.failed.map(
+						(row) =>
+							`${frappe.utils.escape_html(
+								row.tracking_number || row.parcel
+							)}: ${frappe.utils.escape_html(row.error)}`
+					);
+					frappe.msgprint({
+						title: __("Some labels were not voided"),
+						indicator: "orange",
+						message: `${__("Press Void labels again to retry these:")}<br>${lines.join(
+							"<br>"
+						)}`,
+					});
+				} else if (result.local.length) {
+					frappe.msgprint({
+						title: __("Labels voided"),
+						indicator: "orange",
+						message: __(
+							"The carrier can't void labels, so they were voided here only. Destroy the printed labels: {0}",
+							[frappe.utils.escape_html(result.local.join(", "))]
+						),
+					});
+				} else {
+					frappe.show_alert({ message: __("Labels voided"), indicator: "green" });
+				}
+				frm.reload_doc();
+			});
+		},
+	});
+	dialog.show();
+}
+
 function enter_tracking(call) {
 	const dialog = new frappe.ui.Dialog({
 		title: __("Enter tracking manually"),
@@ -108,6 +184,7 @@ const LABEL_STATUS = {
 	REQUESTED: ["blue", __("Creating label…")],
 	FAILED: ["red", __("Label failed")],
 	UNKNOWN: ["orange", __("It is not known yet whether the carrier created the label")],
+	VOIDED: ["red", __("Labels voided. Use Duplicate for new label to ship again")],
 };
 
 function show_label_status(frm) {
@@ -173,7 +250,13 @@ function show_labels(frm) {
 			if (!parcels.length || frm.doc.name !== name) {
 				return;
 			}
-			frm.dashboard.add_section(labels_html(parcels), __("Labels"));
+			const section = frm.dashboard.add_section(labels_html(parcels), __("Labels"));
+			section.on("click", "[data-si-reprint]", (event) => {
+				event.preventDefault();
+				shipping_integrations.reprint_label(event.currentTarget.dataset.siReprint, {
+					after: () => frm.reload_doc(),
+				});
+			});
 			const printable = parcels.filter((p) => p.label_file && !p.voided && !p.printed_at);
 			if (printable.length && frappe.model.can_create("Shipping Print Run")) {
 				frm.add_custom_button(
@@ -203,11 +286,16 @@ function labels_html(parcels) {
 					p.tracking_number || ""
 			  )}</a>`
 			: escape(p.tracking_number || "");
-		const label = p.label_file
+		let label = p.label_file
 			? `<a href="${escape(p.label_file)}" target="_blank" style="${LINK}">${__(
 					"Open label"
 			  )}</a>`
 			: `<span class="text-muted">${__("No label")}</span>`;
+		if (p.label_file && !p.voided && p.printed_at) {
+			label += ` · <a href="#" data-si-reprint="${escape(p.name)}" style="${LINK}">${__(
+				"Reprint"
+			)}</a>`;
+		}
 		const printed = p.voided
 			? `<span class="indicator-pill red">${__("Voided")}</span>`
 			: p.printed_at
