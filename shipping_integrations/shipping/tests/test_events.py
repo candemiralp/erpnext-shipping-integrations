@@ -31,6 +31,7 @@ class EventTestCase(LabelTestCase):
 		consumer.reset()
 		self.addCleanup(consumer.reset)
 		frappe.cache.delete_keys("si_log_once::event_")
+		frappe.cache.delete_keys("si_alert::")
 
 	def labelled(self, count=1) -> str:
 		"""A labelled Shipment; label events aren't emitted (labels.emit is patched)."""

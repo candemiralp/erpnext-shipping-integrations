@@ -118,7 +118,7 @@ shipping_event_handlers = {
 # Uninstallation
 # ------------
 
-# before_uninstall = "shipping_integrations.uninstall.before_uninstall"
+before_uninstall = "shipping_integrations.install.before_uninstall"
 # after_uninstall = "shipping_integrations.uninstall.after_uninstall"
 
 # Integration Setup
@@ -203,11 +203,9 @@ scheduler_events = {
 		"*/10 * * * *": ["shipping_integrations.shipping.services.labels.sweep"],
 		"*/15 * * * *": ["shipping_integrations.shipping.services.tracking.poll"],
 		"*/5 * * * *": ["shipping_integrations.shipping.services.events.sweep"],
+		"15 8 * * *": ["shipping_integrations.shipping.services.monitoring.send_digest"],
 	},
-	"daily": [
-		"shipping_integrations.shipping.services.log.delete_old_logs",
-		"shipping_integrations.shipping.services.events.delete_old_events",
-	],
+	"daily": ["shipping_integrations.shipping.services.retention.run"],
 }
 
 # scheduler_events = {

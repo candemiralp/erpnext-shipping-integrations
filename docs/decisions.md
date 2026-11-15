@@ -1354,3 +1354,84 @@ to verify PostNL's return-specific tracking codes. The email side was checked ag
   to 5 minutes after `at`.
 - Acceptance on the sandbox (a real email with a working label) needs an outgoing Email Account and RETURN
   product rows on dev. These aren't set up yet (story 12's open items).
+
+---
+
+## ADR-019: Monitoring, retention, smoke test and hardening (story 14, 2026-11-15)
+
+**Context.** Story 14 makes problems reach a person without anyone reading logs, deletes label files and old
+records, adds a live smoke test against the sandbox, and closes the hardening checklist before go-live
+(`docs/go-live.md`). Checked against Frappe 15.126.1 and the PostNL docs in `docs/carriers/postnl/`.
+
+**Findings.**
+1. **Notification Log of type Alert never emails** here: Frappe's `notification_skip_email_types = ["Alert"]`.
+   The existing `log.notify` was desk-only, so "system notification + email" needs an explicit email.
+2. **Standard number cards aren't synced from files.** `frappe.model.sync.IMPORTABLE_DOCTYPES` covers
+   `workspace` but not `number_card`. Workspaces are synced from `shipping/workspace/`.
+3. **Number Card permissions** (type Custom): a card is visible only when its `document_type` is readable.
+4. **Uninstall** (`installer.remove_app`) deletes every record linked to the app's modules, including
+   Custom Fields with `module` set. Custom DocPerms aren't linked to a module.
+5. **Scheduled jobs** are already deduplicated by Frappe (`scheduled_job::<method>` job id). Our sweeps also
+   enqueue their work with deterministic `job_id` + `deduplicate=True`.
+6. **There is no restore hook** in Frappe (`bench restore` runs no app code that could tell a copy from
+   the original).
+7. **PostNL rate limit.** No numeric limit is published (ADR-008 §9): a 429 carries no `Retry-After`. The
+   per-account default stays 60 calls/minute. A label is 2 calls (Barcode + Shipment/Return), so 200
+   labels are about 400 calls, or 7 minutes at 60/minute.
+
+**Decisions.**
+- **Own rate limiter waits.** Before, `RateLimiter` refused at once and the label went FAILED (temporary),
+  so a 200-shipment bulk run left about 50 Shipments FAILED after 5 attempts. `CarrierHttpClient` now
+  sleeps until the next window (`retry_after`, at most 60 s) and tries again, up to `MAX_RETRIES`. Nothing
+  was sent, so this is safe for label calls too. A load test runs 200 Shipments through the bulk action
+  with the real client and limiter: all LABELLED, 200 unique barcodes, never more than the limit per
+  minute, and a second click labels nothing.
+- **Checks** (`services/monitoring.py`) are defined once and used by the five number cards and the digest.
+  "Stalled or EXCEPTION" is an OR, which list filters can't express, so its card filters on the parcel
+  names.
+  - "Not printed" counts outbound parcels only, because on-request return labels are emailed, never
+    printed. It also counts only parcels still CREATED / PRE_ANNOUNCED: one the carrier scanned was
+    printed somehow.
+- **Number cards** are created and kept up to date by `install.ensure_number_cards` (after_install,
+  after_migrate). They are `is_standard = 0`, so developer mode doesn't export them, and `module =
+  Shipping`, so uninstall removes them.
+- **Digest** (cron `15 8 * * *`, system time zone): sent only when a count is above zero or an account had a
+  `CarrierAuthError` in the last 24 h. It contains document names, statuses and operations only.
+  `si_label_error` and carrier messages are never copied, because they can quote an address.
+- **Immediate alerts** = Notification Log (Alert) + `frappe.sendmail` to the notify role's users.
+  - Kinds: `auth_error`, `delivery_dead`, `label_unknown`.
+  - Throttle: Redis `SET NX EX 3600` per kind; when Redis is down, the alert is sent anyway.
+  - An email failure is logged (`alert_email`) and never breaks the job that raised the alert.
+  - They replace the desk-only notifications for auth failures (labels, tracking) and Dead deliveries.
+    `log_once` logging is unchanged. "Check the carrier portal" (manual resolution) still notifies as
+    before.
+- **Health**: Carrier Account gets a read-only `last_poll_at`, set (without touching `modified`) after each
+  successful poll batch. The last label comes from the parcels. The last webhook shows "not available"
+  while no carrier has `tracking_push`.
+- **Retention** (`services/retention.py`, daily, replaces the two daily hooks). Each record is deleted in
+  its own savepoint and committed; a failure is logged and retried by the next run.
+  - Files of final shipments' parcels, aged from `coalesce(delivered_at, last_event_at, creation)`.
+  - Expired, unused in-the-box return labels.
+  - Merged print-run PDFs: they hold the same labels (overview §3.2).
+  - Logs and events, by the existing rules.
+
+  One Shipping Log row `retention` holds the counts (JSON) only.
+- **Smoke test** (`shipping/smoke.py`): carrier-neutral (capabilities and product map decide), Sandbox only,
+  Shipping Manager or Administrator. It uses `accounts.test_connection` for the token step and the address
+  helpers of `services/requests.py`. It writes no Shipment, parcel or File; the PDFs go to a temp folder.
+- **Webhook items** (digest "webhook silence", health "last webhook", smoke "signature self-test") are
+  SKIP / not available until story 10 resumes (ADR-015).
+- **Uninstall:** custom fields carry `module = Shipping`. `before_uninstall` removes the shipping roles'
+  Custom DocPerms on Shipment.
+- **Restored copy:** a documented step, `install.prepare_restored_copy`. It switches `enabled` off, disables
+  Production accounts, replaces webhook secrets and drops cached tokens.
+- **`events.sweep`** got the `enabled` guard, the only scheduled job without one. A test calls every
+  scheduled job of the app with `enabled = 0` and asserts nothing is queued, deleted or emailed.
+
+**Consequences.**
+- A label job can now wait up to about 3 minutes for the rate limit, which blocks a worker. That is the
+  intended throttle.
+- Several alerts of one kind within an hour produce one email. The cards and the next digest list the rest.
+- After retention, a final shipment's label can't be reprinted. Its tracking number and events stay.
+- Nothing stops a copy whose `prepare_restored_copy` was forgotten: the go-live doc makes it a checklist
+  step.

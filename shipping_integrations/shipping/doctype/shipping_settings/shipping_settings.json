@@ -18,7 +18,9 @@
   "returns_section",
   "return_email_template",
   "column_break_returns",
-  "return_email_sender"
+  "return_email_sender",
+  "health_section",
+  "health"
  ],
  "fields": [
   {
@@ -119,11 +121,23 @@
    "fieldtype": "Link",
    "label": "Return Email Sender",
    "options": "Email Account"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "health_section",
+   "fieldtype": "Section Break",
+   "label": "Health"
+  },
+  {
+   "fieldname": "health",
+   "fieldtype": "HTML",
+   "label": "Health",
+   "read_only": 1
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-15 18:00:00.000000",
+ "modified": "2026-11-15 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Shipping",
  "name": "Shipping Settings",

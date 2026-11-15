@@ -1,0 +1,111 @@
+{
+ "charts": [],
+ "content": "[{\"id\": \"si-h-problems\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Needs attention</b></span>\", \"col\": 12}}, {\"id\": \"si-card-0\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Shipping Label Problems\", \"col\": 4}}, {\"id\": \"si-card-1\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Shipping Unprinted Labels\", \"col\": 4}}, {\"id\": \"si-card-2\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Shipping Tracking Problems\", \"col\": 4}}, {\"id\": \"si-card-3\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Shipping Delivery Problems\", \"col\": 4}}, {\"id\": \"si-card-4\", \"type\": \"number_card\", \"data\": {\"number_card_name\": \"Shipping Log Failures\", \"col\": 4}}, {\"id\": \"si-spacer\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"si-h-shortcuts\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Shortcuts</b></span>\", \"col\": 12}}, {\"id\": \"si-shortcut-0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Delivery Notes to Ship\", \"col\": 3}}, {\"id\": \"si-shortcut-1\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Shipments\", \"col\": 3}}, {\"id\": \"si-shortcut-2\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Parcels\", \"col\": 3}}, {\"id\": \"si-shortcut-3\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Print Runs\", \"col\": 3}}, {\"id\": \"si-shortcut-4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Carrier Accounts\", \"col\": 3}}, {\"id\": \"si-shortcut-5\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Settings\", \"col\": 3}}, {\"id\": \"si-shortcut-6\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Logs\", \"col\": 3}}, {\"id\": \"si-shortcut-7\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Events\", \"col\": 3}}, {\"id\": \"si-shortcut-8\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Event Deliveries\", \"col\": 3}}]",
+ "creation": "2026-11-15 22:00:00.000000",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "stock",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "Shipping",
+ "links": [],
+ "modified": "2026-11-15 22:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Shipping",
+ "name": "Shipping",
+ "number_cards": [
+  {
+   "label": "Shipping Label Problems",
+   "number_card_name": "Shipping Label Problems"
+  },
+  {
+   "label": "Shipping Unprinted Labels",
+   "number_card_name": "Shipping Unprinted Labels"
+  },
+  {
+   "label": "Shipping Tracking Problems",
+   "number_card_name": "Shipping Tracking Problems"
+  },
+  {
+   "label": "Shipping Delivery Problems",
+   "number_card_name": "Shipping Delivery Problems"
+  },
+  {
+   "label": "Shipping Log Failures",
+   "number_card_name": "Shipping Log Failures"
+  }
+ ],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [
+  {
+   "role": "Shipping User"
+  },
+  {
+   "role": "Shipping Manager"
+  }
+ ],
+ "sequence_id": 30.0,
+ "shortcuts": [
+  {
+   "label": "Delivery Notes to Ship",
+   "link_to": "Delivery Notes to Ship",
+   "report_ref_doctype": "Shipment",
+   "type": "Report"
+  },
+  {
+   "doc_view": "List",
+   "label": "Shipments",
+   "link_to": "Shipment",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Parcels",
+   "link_to": "Shipping Parcel",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Print Runs",
+   "link_to": "Shipping Print Run",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Carrier Accounts",
+   "link_to": "Carrier Account",
+   "type": "DocType"
+  },
+  {
+   "label": "Settings",
+   "link_to": "Shipping Settings",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Logs",
+   "link_to": "Shipping Log",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Events",
+   "link_to": "Shipping Event",
+   "type": "DocType"
+  },
+  {
+   "doc_view": "List",
+   "label": "Event Deliveries",
+   "link_to": "Shipping Event Delivery",
+   "type": "DocType"
+  }
+ ],
+ "title": "Shipping"
+}

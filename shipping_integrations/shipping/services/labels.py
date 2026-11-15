@@ -33,7 +33,7 @@ from ..core.errors import (
 )
 from ..core.model import ParcelLabel
 from ..core.status import aggregate, assert_transition
-from . import accounts, registry, returns, tracking
+from . import accounts, monitoring, registry, returns, tracking
 from .events import emit
 from .log import log_once, notify, write_log
 from .requests import build_request
@@ -375,6 +375,13 @@ def _set_status(doc, new: LabelStatus, **values) -> None:
 	if old != new:
 		assert_transition(old, new)
 	doc.db_set({"si_label_status": new.value, **values}, notify=True)
+	if new == S.UNKNOWN and old != S.UNKNOWN:
+		monitoring.alert(
+			"label_unknown",
+			_("Shipment {0}: it is not known whether the carrier created the label").format(doc.name),
+			doctype="Shipment",
+			name=doc.name,
+		)
 
 
 def _status(value) -> LabelStatus:
@@ -386,10 +393,13 @@ def _fail(doc, exc: BaseException, stage: str) -> None:
 	reference = ("Shipment", doc.name)
 	account = doc.si_carrier_account
 	if isinstance(exc, CarrierAuthError):
-		if log_once(
-			"label_auth", account or doc.name, error=exc, carrier_account=account, reference=reference
-		):
-			_notify(doc, _("Carrier Account {0}: the carrier rejected the credentials").format(account))
+		log_once("label_auth", account or doc.name, error=exc, carrier_account=account, reference=reference)
+		monitoring.alert(
+			"auth_error",
+			_("Carrier Account {0}: the carrier rejected the credentials").format(account),
+			doctype="Carrier Account" if account else "Shipment",
+			name=account or doc.name,
+		)
 	else:
 		write_log(operation=f"label_{stage}", error=exc, carrier_account=account, reference=reference)
 

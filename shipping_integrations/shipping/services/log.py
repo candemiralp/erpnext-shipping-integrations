@@ -14,7 +14,7 @@ from redis.exceptions import RedisError
 from ..http.client import CallRecord
 from ..http.redaction import REDACTED, redact, truncate
 
-__all__ = ["delete_old_logs", "log_call", "log_once", "notify", "redact", "write_log"]
+__all__ = ["delete_old_logs", "log_call", "log_once", "notify", "redact", "role_users", "write_log"]
 
 LOG_ONCE_SECONDS = 6 * 60 * 60
 DEFAULT_RETENTION_DAYS = 90
@@ -105,14 +105,7 @@ def log_once(kind: str, key: str, **kw) -> bool:
 
 def notify(subject: str, *, role: str | None, doctype: str, name: str) -> None:
 	"""A desk notification (type Alert) about `doctype` `name` for every enabled user with `role`."""
-	if not role:
-		return
-	users = frappe.get_all(
-		"Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent", distinct=True
-	)
-	if users:
-		users = frappe.get_all("User", filters={"name": ("in", users), "enabled": 1}, pluck="name")
-	for user in users:
+	for user in role_users(role):
 		frappe.get_doc(
 			{
 				"doctype": "Notification Log",
@@ -125,13 +118,27 @@ def notify(subject: str, *, role: str | None, doctype: str, name: str) -> None:
 		).insert(ignore_permissions=True)
 
 
-def delete_old_logs() -> None:
-	"""Daily: delete Shipping Log rows older than `log_retention_days`."""
+def role_users(role: str | None) -> list[str]:
+	"""Enabled users with `role`."""
+	if not role:
+		return []
+	users = frappe.get_all(
+		"Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent", distinct=True
+	)
+	if not users:
+		return []
+	return frappe.get_all("User", filters={"name": ("in", users), "enabled": 1}, pluck="name")
+
+
+def delete_old_logs() -> int:
+	"""Retention (story 14): delete Shipping Log rows older than `log_retention_days`; returns how many."""
 	if not cint(frappe.db.get_single_value("Shipping Settings", "enabled")):
-		return
+		return 0
 	days = cint(frappe.db.get_single_value("Shipping Settings", "log_retention_days"))
-	cutoff = add_days(now_datetime(), -(days or DEFAULT_RETENTION_DAYS))
-	frappe.db.delete("Shipping Log", {"creation": ("<", cutoff)})
+	filters = {"creation": ("<", add_days(now_datetime(), -(days or DEFAULT_RETENTION_DAYS)))}
+	count = frappe.db.count("Shipping Log", filters)
+	frappe.db.delete("Shipping Log", filters)
+	return count
 
 
 def _debug_logging() -> bool:
