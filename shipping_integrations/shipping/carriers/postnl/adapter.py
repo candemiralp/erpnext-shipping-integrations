@@ -5,7 +5,7 @@ Barcodes are reserved first (Barcode v4), then one Shipment v4 (or Return v4) ca
 the pre-announcement. Re-sending the same barcodes is how an ambiguous outcome is resolved.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from ...core.adapter import BaseAdapter, Capabilities
@@ -36,6 +36,7 @@ class PostNLAdapter(BaseAdapter):
 		return_in_box=True,  # a Return v4 label printed with the outbound one (ADR-017)
 		label_formats=frozenset({LabelFormat.PDF_A6_PORTRAIT}),
 		required_credentials=frozenset({"api_key", "customer_code", "customer_number"}),
+		return_code_delay=timedelta(minutes=10),  # Return v4: share the code 10 min after the call
 	)
 
 	@classmethod

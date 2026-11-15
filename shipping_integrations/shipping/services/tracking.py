@@ -2,13 +2,15 @@
 
 `ingest` is the one way in, for polling here and for webhooks (story 10): it stores the events
 (de-duplicated), moves the parcel on through the status machine, updates the Shipment's aggregate,
-emits an outbox event per status change and schedules the next poll.
+emits an outbox event per status change and schedules the next poll. A return parcel (story 13)
+takes the events' return meaning and emits `return_in_transit` / `return_delivered` instead.
 
 The poller runs every 15 minutes and asks the carriers only for parcels that are due
 (`core.schedule.next_poll`), grouped by Carrier Account and in batches. Shipping Users can refresh
 a parcel or Shipment by hand, at most once per 5 minutes per parcel.
 """
 
+import dataclasses
 from collections import defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -46,6 +48,10 @@ EVENT_TYPES = {
 	S.EXCEPTION: "exception",
 	S.RETURNED_TO_SENDER: "returned_to_sender",
 }
+# A return parcel on its way to us: its first movement, and its arrival (story 13).
+RETURN_MOVED = frozenset(
+	{S.HANDED_OVER, S.IN_TRANSIT, S.OUT_FOR_DELIVERY, S.AVAILABLE_FOR_PICKUP, S.DELIVERED}
+)
 
 _SAVEPOINT = "si_tracking_ingest"
 _PARCEL_FIELDS = (
@@ -59,6 +65,8 @@ _PARCEL_FIELDS = (
 	"voided",
 	"creation",
 	"poll_attempts",
+	"is_return",
+	"return_expires_on",
 )
 
 
@@ -99,6 +107,8 @@ def _ingest(parcel: str, events: list, source: str) -> list[ParcelStatus]:
 	for event in events:
 		if problem := _problem(event, row):
 			_log_malformed(row, problem)
+		elif cint(row.is_return) and event.return_status:
+			valid.append(dataclasses.replace(event, status=event.return_status, return_status=None))
 		else:
 			valid.append(event)
 
@@ -135,18 +145,40 @@ def _ingest(parcel: str, events: list, source: str) -> list[ParcelStatus]:
 		values.pop("partner_tracking_number", None)
 	naive_last = last_at.replace(tzinfo=None) if last_at else None
 	values.update(
-		next_poll_at=next_poll(current, row.creation, now, max_days=_max_days(), voided=bool(row.voided)),
+		next_poll_at=next_poll(
+			current,
+			row.creation,
+			now,
+			max_days=_max_days(),
+			voided=bool(row.voided),
+			expires_on=row.return_expires_on,
+		),
 		poll_attempts=0,
 		stalled=int(is_stalled(current, naive_last, row.creation, now)),
 	)
 	frappe.db.set_value("Shipping Parcel", row.name, values)
 
-	for status in changes:
-		if status in EVENT_TYPES:
-			emit(EVENT_TYPES[status], row.shipment, row.name)
+	if cint(row.is_return):
+		_emit_return_events(row, changes)
+	else:
+		for status in changes:
+			if status in EVENT_TYPES:
+				emit(EVENT_TYPES[status], row.shipment, row.name)
 	if changes:
 		_update_shipment(row.shipment)
 	return changes
+
+
+def _emit_return_events(row, changes: list[ParcelStatus]) -> None:
+	"""`return_in_transit` once, on the parcel's first movement (also when the first news is the
+	arrival), then `return_delivered` on arrival. A return parcel never emits the outbound types."""
+	moved = frappe.db.exists("Shipping Event", {"parcel": row.name, "type": "return_in_transit"})
+	for status in changes:
+		if status in RETURN_MOVED and not moved:
+			emit("return_in_transit", row.shipment, row.name)
+			moved = True
+		if status == S.DELIVERED:
+			emit("return_delivered", row.shipment, row.name)
 
 
 def _problem(event, row) -> str | None:
@@ -222,10 +254,11 @@ def schedule_first_poll(parcels: list[str], carrier: str) -> None:
 	rows = frappe.get_all(
 		"Shipping Parcel",
 		filters={"name": ("in", parcels), "voided": 0},
-		fields=["name", "status", "creation"],
+		fields=["name", "status", "creation", "return_expires_on"],
 	)
 	for row in rows:
-		at = next_poll(S(row.status or S.CREATED.value), row.creation, now, max_days=_max_days())
+		status = S(row.status or S.CREATED.value)
+		at = next_poll(status, row.creation, now, max_days=_max_days(), expires_on=row.return_expires_on)
 		frappe.db.set_value("Shipping Parcel", row.name, {"next_poll_at": at, "poll_attempts": 0})
 
 
@@ -234,7 +267,14 @@ def _back_off(rows) -> None:
 	now = now_datetime()
 	for row in rows:
 		attempts = cint(row.poll_attempts) + 1
-		at = next_poll(S(row.status or S.CREATED.value), row.creation, now, attempts, max_days=_max_days())
+		at = next_poll(
+			S(row.status or S.CREATED.value),
+			row.creation,
+			now,
+			attempts,
+			max_days=_max_days(),
+			expires_on=row.get("return_expires_on"),
+		)
 		frappe.db.set_value("Shipping Parcel", row.name, {"next_poll_at": at, "poll_attempts": attempts})
 
 

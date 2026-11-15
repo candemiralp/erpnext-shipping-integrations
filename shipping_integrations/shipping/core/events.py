@@ -54,6 +54,15 @@ BACKOFF = (
 MAX_ATTEMPTS = 8  # ... and is Dead after this many failed attempts.
 
 
+class DeliverLater(Exception):
+	"""Raised by a handler that can't act on the event yet: the outbox calls it again at `at` (naive,
+	system time) without counting a failed attempt or logging anything."""
+
+	def __init__(self, at: datetime):
+		super().__init__(f"deliver again at {at.isoformat()}")
+		self.at = at
+
+
 def retry_delay(attempts: int) -> timedelta | None:
 	"""The wait before the next attempt after `attempts` failed ones; None when the delivery is Dead."""
 	if attempts < 1:

@@ -107,8 +107,13 @@ shipping_carriers = {
 }
 #
 # shipping_event_handlers = {"<event type>" or "*": ["dotted.path.to.handler", ...]}
-# A handler receives one argument, the event dict (schema 1, see the README). This app registers none.
-shipping_event_handlers = {}
+# A handler receives one argument, the event dict (schema 1, see the README). This app registers one
+# itself: on-request return labels are emailed to the customer (story 13).
+shipping_event_handlers = {
+	"return_label_created": [
+		"shipping_integrations.shipping.services.return_delivery.on_return_label_created",
+	],
+}
 
 # Uninstallation
 # ------------

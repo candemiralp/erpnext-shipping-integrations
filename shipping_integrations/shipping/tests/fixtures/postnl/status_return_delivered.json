@@ -1,0 +1,68 @@
+{
+	"CompleteStatus": {
+		"Shipment": {
+			"MainBarcode": "3SDEVC000000021",
+			"Barcode": "3SDEVC000000021",
+			"ShipmentAmount": "1",
+			"ShipmentCounter": "1",
+			"Customer": {
+				"CustomerCode": "DEVC",
+				"CustomerNumber": "11223344",
+				"Name": "Testaccount API PNP"
+			},
+			"ProductCode": "002285",
+			"ProductDescription": "Return shipment",
+			"Reference": "SHIPMENT-00002",
+			"Event": [
+				{
+					"Code": "A10",
+					"Description": "Sender has generated return label",
+					"LocationCode": "888888",
+					"TimeStamp": "10-11-2026 16:00:00"
+				},
+				{
+					"Code": "X21",
+					"Description": "Return shipment received in distribution centre",
+					"LocationCode": "156789",
+					"TimeStamp": "11-11-2026 21:05:00"
+				},
+				{
+					"Code": "J63",
+					"Description": "Return shipment delivered",
+					"LocationCode": "123456",
+					"TimeStamp": "12-11-2026 10:20:00"
+				}
+			],
+			"Status": {
+				"TimeStamp": "12-11-2026 10:20:00",
+				"StatusCode": "11",
+				"StatusDescription": "Shipment delivered",
+				"PhaseCode": "4",
+				"PhaseDescription": "Delivered"
+			},
+			"OldStatus": [
+				{
+					"TimeStamp": "11-11-2026 21:05:00",
+					"StatusCode": "5",
+					"StatusDescription": "Shipment sorted",
+					"PhaseCode": "2",
+					"PhaseDescription": "Sorting"
+				},
+				{
+					"TimeStamp": "11-11-2026 15:40:00",
+					"StatusCode": "2",
+					"StatusDescription": "Shipment accepted",
+					"PhaseCode": "1",
+					"PhaseDescription": "Collection"
+				},
+				{
+					"TimeStamp": "10-11-2026 16:00:00",
+					"StatusCode": "1",
+					"StatusDescription": "Shipment pre-alerted",
+					"PhaseCode": "1",
+					"PhaseDescription": "Collection"
+				}
+			]
+		}
+	}
+}

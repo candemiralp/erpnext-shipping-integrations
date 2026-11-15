@@ -72,7 +72,8 @@ IGNORED_STATUS_CODES = frozenset({"99"})  # "Not applicable"
 # Unknown codes: only the sorting phase is clearly in transit; anything else needs a look.
 IN_TRANSIT_PHASES = frozenset({"2"})
 
-# Events whose status code says "delivered" although the parcel came back to the sender.
+# Events whose status code says "delivered" although the parcel came back to the sender. On a return
+# shipment (Return v4) they are the delivery to us (ADR-018).
 RETURNED_EVENTS = frozenset({"I07", "J63", "X24"})
 # Events that start the way back to the sender: a "delivered" status after one is the return.
 RETURN_EVENTS = RETURNED_EVENTS | frozenset(
@@ -82,6 +83,10 @@ RETURN_EVENTS = RETURNED_EVENTS | frozenset(
 		"Y20", "Y21", "Y40", "Y47",
 	}
 )  # fmt: skip
+# The way back to the sender without the arrival: after one of these, a return shipment's "delivered" is
+# the parcel back at the customer, not with us. The return-specific A10 (label generated), X81, X20 and
+# X21 (return received) ride on status codes 1 and 5, which already map (ADR-018).
+GOING_BACK_EVENTS = RETURN_EVENTS - RETURNED_EVENTS
 
 
 def parcel_status(code: str, phase: str | None) -> tuple[ParcelStatus | None, bool]:

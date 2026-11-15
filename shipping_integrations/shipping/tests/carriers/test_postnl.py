@@ -766,6 +766,35 @@ class TestTrackingMapping(unittest.TestCase):
 		j63 = next(e for e in events if e.raw_code == "J63")
 		self.assertEqual(j63.location, "123456")
 
+	def test_return_shipment_delivered_is_a_delivery_to_us(self):
+		"""Return v4 parcels (ADR-018): "return shipment delivered" means arrived with us."""
+		events, notices = self.events("status_return_delivered", "3SDEVC000000021")
+		self.assertEqual(notices, [])
+		self.assertEqual(
+			[(e.raw_code, e.status, e.return_status) for e in events],
+			[
+				("1", ParcelStatus.PRE_ANNOUNCED, None),
+				("2", ParcelStatus.HANDED_OVER, None),
+				("5", ParcelStatus.IN_TRANSIT, None),
+				("11", ParcelStatus.RETURNED_TO_SENDER, ParcelStatus.DELIVERED),
+				("J63", ParcelStatus.RETURNED_TO_SENDER, ParcelStatus.DELIVERED),
+			],
+		)
+
+	def test_a_return_going_back_to_the_customer_is_not_delivered(self):
+		events, _notices = self.events("status_returned", "3SDEVC000000013")
+		final = [e for e in events if e.raw_code in {"11", "J63"}]
+		self.assertEqual(
+			{(e.status, e.return_status) for e in final}, {(ParcelStatus.RETURNED_TO_SENDER, None)}
+		)
+
+	def test_outbound_delivery_has_no_return_status(self):
+		events, _notices = self.events("status_nl_delivered")
+		self.assertEqual({e.return_status for e in events}, {None})
+
+	def test_return_code_delay(self):
+		self.assertEqual(PostNLAdapter.capabilities.return_code_delay, timedelta(minutes=10))
+
 	def test_not_found_has_no_events(self):
 		events, notices = self.events("status_not_found", "3SDEVC000000099")
 		self.assertEqual((events, notices), ([], []))

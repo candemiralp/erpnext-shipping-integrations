@@ -2,7 +2,9 @@
 one GET per barcode, with `detail=true` so the history comes along.
 
 The status codes (`Status`, `OldStatus[]`) carry the progress. Events (`Event[]`) are read only to
-tell a return to the sender from a delivery: both end in status code 11.
+tell a return to the sender from a delivery: both end in status code 11. Each event also says what it
+means for a return shipment coming to us (`return_status`, ADR-018): there, "return shipment delivered"
+is the arrival.
 """
 
 from collections.abc import Sequence
@@ -62,14 +64,8 @@ def events_from_status(barcode: str, payload: Any, notices: list[Notice]) -> lis
 	statuses = [s for s in [*_list(shipment.get("OldStatus")), shipment.get("Status")] if isinstance(s, dict)]
 	raw_events = [e for e in _list(shipment.get("Event")) if isinstance(e, dict)]
 
-	returned_since = min(
-		(
-			at
-			for e in raw_events
-			if _text(e.get("Code")) in mapping.RETURN_EVENTS and (at := _time(e)) is not None
-		),
-		default=None,
-	)
+	returned_since = _first(raw_events, mapping.RETURN_EVENTS)
+	going_back_since = _first(raw_events, mapping.GOING_BACK_EVENTS)  # for return shipments
 
 	events = []
 	for entry in statuses:
@@ -89,9 +85,11 @@ def events_from_status(barcode: str, payload: Any, notices: list[Notice]) -> lis
 			)
 		if status is None:
 			continue
-		if status == ParcelStatus.DELIVERED and returned_since is not None and at >= returned_since:
-			status = ParcelStatus.RETURNED_TO_SENDER  # delivered back to the sender
-		events.append(_event(barcode, at, status, code, entry.get("StatusDescription"), None))
+		return_status = status
+		if status == ParcelStatus.DELIVERED:
+			status = _delivered(at, returned_since)  # or delivered back to the sender
+			return_status = _delivered(at, going_back_since)
+		events.append(_event(barcode, at, status, code, entry.get("StatusDescription"), None, return_status))
 
 	for entry in raw_events:
 		code = _text(entry.get("Code"))
@@ -109,6 +107,7 @@ def events_from_status(barcode: str, payload: Any, notices: list[Notice]) -> lis
 				code,
 				entry.get("Description"),
 				entry.get("LocationCode"),
+				_delivered(at, going_back_since),  # a return shipment: arrived with us
 			)
 		)
 	# The sandbox repeats the current status in OldStatus: keep each (code, time) once.
@@ -157,7 +156,20 @@ def _time(entry: dict) -> datetime | None:
 	return None
 
 
-def _event(barcode, at, status, code, description, location) -> TrackingEvent:
+def _first(raw_events: list[dict], codes: frozenset[str]) -> datetime | None:
+	"""The time of the earliest event with one of `codes`."""
+	times = (at for e in raw_events if _text(e.get("Code")) in codes and (at := _time(e)) is not None)
+	return min(times, default=None)
+
+
+def _delivered(at: datetime, back_since: datetime | None) -> ParcelStatus:
+	"""A delivery at `at`: back at the sender once the parcel was on its way back, else DELIVERED."""
+	if back_since is not None and at >= back_since:
+		return ParcelStatus.RETURNED_TO_SENDER
+	return ParcelStatus.DELIVERED
+
+
+def _event(barcode, at, status, code, description, location, return_status=None) -> TrackingEvent:
 	return TrackingEvent(
 		tracking_number=barcode,
 		occurred_at=at,
@@ -165,6 +177,7 @@ def _event(barcode, at, status, code, description, location) -> TrackingEvent:
 		raw_code=code,
 		raw_description=_text(description),
 		location=_text(location) or None,
+		return_status=return_status if return_status != status else None,
 	)
 
 

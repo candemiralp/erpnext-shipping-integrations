@@ -256,6 +256,38 @@ class TestDispatch(EventTestCase):
 		)
 		self.assertEqual(consumer.RECEIVED, [])
 
+	def test_deliver_later_waits_without_an_attempt(self):
+		self.hooks["*"] = [consumer.ON_ANY]
+		later = now_datetime() + timedelta(minutes=10)
+		consumer.DEFER[consumer.ON_ANY] = later
+		shipment = self.labelled()
+		name = self.emit_event(shipment=shipment)
+		after = self.emit_event("in_transit", shipment=shipment)
+
+		events.dispatch(name)
+
+		row = self.deliveries(name)[consumer.ON_ANY]
+		self.assertEqual((row.status, row.attempts, row.last_error), ("Pending", 0, None))
+		self.assertAlmostEqual((row.next_attempt_at - later).total_seconds(), 0, delta=1)
+		# The parcel's later event waits for it, as for any unfinished delivery.
+		self.assertEqual(self.deliveries(after)[consumer.ON_ANY].status, "Pending")
+		self.assertEqual((self.status(name), consumer.RECEIVED), ("Pending", []))
+		self.assertFalse(frappe.db.exists("Shipping Log", {"operation": "event_handler"}))
+
+		events.dispatch_pending()  # the sweep: not due yet
+		self.assertEqual(self.deliveries(name)[consumer.ON_ANY].status, "Pending")
+
+		consumer.DEFER.clear()
+		frappe.db.set_value(DELIVERY, row.name, "next_attempt_at", now_datetime() - timedelta(seconds=1))
+		events.dispatch_pending()
+
+		self.assertEqual(
+			consumer.received(), [(consumer.ON_ANY, "label_created"), (consumer.ON_ANY, "in_transit")]
+		)
+		row = self.deliveries(name)[consumer.ON_ANY]
+		self.assertEqual((row.status, row.attempts), ("Done", 0))
+		self.assertEqual((self.status(name), self.status(after)), ("Dispatched", "Dispatched"))
+
 	def test_removed_handler_is_dead_and_never_imported(self):
 		self.hooks["*"] = [consumer.ON_ANY]
 		consumer.FAILURES[consumer.ON_ANY] = 1

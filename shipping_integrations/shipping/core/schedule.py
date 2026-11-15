@@ -3,7 +3,7 @@
 Times are naive, in the system timezone, as Frappe stores them.
 """
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 from .enums import ParcelStatus
 from .status import FINAL
@@ -38,10 +38,15 @@ def next_poll(
 	*,
 	max_days: int,
 	voided: bool = False,
+	expires_on: date | None = None,
 ) -> datetime | None:
 	"""When to poll the parcel next; None stops polling (final, voided, or older than `max_days`).
-	`attempts` counts failed polls in a row: they back off instead of following the table."""
+	`attempts` counts failed polls in a row: they back off instead of following the table.
+	`expires_on`: a return label's last day. Unused after it (not yet with the carrier), it is no
+	longer polled."""
 	if voided or status in FINAL or now - labelled_at > timedelta(days=max_days):
+		return None
+	if expires_on and status in QUIET and now.date() > expires_on:
 		return None
 	if attempts > 0:
 		return now + min(RETRY_STEP * attempts, RETRY_MAX)
