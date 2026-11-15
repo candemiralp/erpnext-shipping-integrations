@@ -26,6 +26,7 @@
   "labels_section",
   "sender_address",
   "return_address",
+  "return_mode_default",
   "column_break_labels",
   "label_format",
   "rate_limit_per_minute",
@@ -162,6 +163,14 @@
    "options": "Address"
   },
   {
+   "default": "None",
+   "description": "In the box: a return label is created after every outbound label and printed right after it",
+   "fieldname": "return_mode_default",
+   "fieldtype": "Select",
+   "label": "Return Mode",
+   "options": "None\nOn request\nIn the box"
+  },
+  {
    "fieldname": "column_break_labels",
    "fieldtype": "Column Break"
   },
@@ -200,7 +209,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-13 22:20:17.184693",
+ "modified": "2026-11-15 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Shipping",
  "name": "Carrier Account",

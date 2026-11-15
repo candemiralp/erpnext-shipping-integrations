@@ -70,17 +70,18 @@ def build_request(shipment) -> ShipmentRequest:
 	config = get_account_config(account_name)
 	adapter = registry.get_adapter(config.carrier)(None)
 
-	# Returns (story 12) swap the sides; the company side is then the account's return address.
+	# Returns (story 12) swap the sides: the customer is the pickup side and the company side is the
+	# account's return address.
 	direction = Direction.RETURN if cint(shipment.si_is_return) else Direction.OUTBOUND
 	outbound = direction == Direction.OUTBOUND
 	company_role, customer_role = ("Sender", "Delivery") if outbound else ("Delivery", "Sender")
 	company = _company_address(
-		account.sender_address if outbound else account.return_address,
+		account.sender_address if outbound else (account.return_address or account.sender_address),
 		account,
 		company_role,
 		problems,
 	)
-	customer = _customer_address(shipment, customer_role, problems)
+	customer = _customer_address(shipment, "delivery" if outbound else "pickup", customer_role, problems)
 	(sender, origin), (receiver, destination) = (company, customer) if outbound else (customer, company)
 
 	parcels = _parcels(shipment, where, problems)
@@ -145,26 +146,31 @@ def _company_address(address_name, account, role, problems) -> tuple[Address | N
 	return _domain_address(address, contact, role, problems)
 
 
-def _customer_address(shipment, role, problems) -> tuple[Address | None, str | None]:
-	if not shipment.delivery_address_name:
-		problems.add(f"Shipment {shipment.name}: Delivery Address is required")
+def _customer_address(shipment, side, role, problems) -> tuple[Address | None, str | None]:
+	"""The customer's address from the Shipment's `side` ("delivery", or "pickup" for a return)."""
+	address_name = shipment.get(f"{side}_address_name")
+	if not address_name:
+		problems.add(f"Shipment {shipment.name}: {side.title()} Address is required")
 		return None, None
-	address = _address_doc(shipment.delivery_address_name, role, problems)
+	address = _address_doc(address_name, role, problems)
 	if not address:
 		return None, None
 
 	contact = frappe._dict()
-	if shipment.delivery_contact_name:
+	if contact_name := shipment.get(f"{side}_contact_name"):
 		contact = (
 			frappe.db.get_value(
 				"Contact",
-				shipment.delivery_contact_name,
+				contact_name,
 				["full_name", "first_name", "last_name", "email_id", "mobile_no", "phone"],
 				as_dict=True,
 			)
 			or frappe._dict()
 		)
-	party = shipment.delivery_to or shipment.get(f"delivery_{frappe.scrub(shipment.delivery_to_type)}")
+	party_type = shipment.get("delivery_to_type" if side == "delivery" else "pickup_from_type")
+	party = shipment.get("delivery_to" if side == "delivery" else "pickup") or shipment.get(
+		f"{side}_{frappe.scrub(party_type or '')}"
+	)
 	name = (
 		contact.full_name
 		or " ".join(part for part in (contact.first_name, contact.last_name) if part)
@@ -173,7 +179,7 @@ def _customer_address(shipment, role, problems) -> tuple[Address | None, str | N
 	resolved = {
 		"name": name,
 		"company": party if party and party != name else None,
-		"email": contact.email_id or shipment.delivery_contact_email or address.email_id,
+		"email": contact.email_id or shipment.get(f"{side}_contact_email") or address.email_id,
 		"phone": contact.mobile_no or contact.phone or address.phone,
 	}
 	return _domain_address(address, resolved, role, problems)

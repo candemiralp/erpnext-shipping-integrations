@@ -33,7 +33,7 @@ from ..core.errors import (
 )
 from ..core.model import ParcelLabel
 from ..core.status import aggregate, assert_transition
-from . import accounts, registry, tracking
+from . import accounts, registry, returns, tracking
 from .events import emit
 from .log import log_once, notify, write_log
 from .requests import build_request
@@ -409,6 +409,12 @@ def _fail(doc, exc: BaseException, stage: str) -> None:
 		_set_status(doc, S.FAILED, si_label_error=message, si_label_next_attempt_at=retry_at)
 		emit("label_failed", doc.name, extra={"will_retry": bool(retry_at)})
 	_comment(doc, message)
+	if doc.si_return_mode == returns.IN_THE_BOX and doc.si_return_against:
+		# The return label belongs in the outbound parcel: tell the people who pack it.
+		frappe.get_doc("Shipment", doc.si_return_against).add_comment(
+			"Comment",
+			escape_html(_("In-the-box return {0}: {1}").format(doc.name, message)),
+		)
 	_commit()
 
 
@@ -612,6 +618,13 @@ def _persist(
 		parcel.save(ignore_permissions=True)
 		if label.label and not parcel.label_file:
 			parcel.db_set("label_file", _attach_label(parcel, label.label))
+		if label.return_code_label and not parcel.return_code_file:
+			parcel.db_set(
+				"return_code_file",
+				_attach_label(
+					parcel, label.return_code_label, field="return_code_file", prefix="return-code"
+				),
+			)
 		parcels[label.index] = parcel
 		received.add(label.index)
 
@@ -647,10 +660,13 @@ def _persist(
 		status="Booked",
 	)
 	tracking.schedule_first_poll([parcel.name for parcel in parcels.values()], carrier)
+	event = "return_label_created" if cint(doc.si_is_return) else "label_created"
 	for index in sorted(parcels):
-		emit("label_created", doc.name, parcels[index].name)  # one event per parcel (ADR-016)
+		emit(event, doc.name, parcels[index].name)  # one event per parcel (ADR-016)
 	numbers = ", ".join(parcels[index].tracking_number for index in sorted(parcels))
 	_comment(doc, _("Label created with {0}: {1}").format(carrier_title, numbers))
+	if not cint(doc.si_is_return):
+		returns.queue_in_the_box_return(doc)
 
 
 def _parcel_for(doc, label, parcels, specs, carrier):
@@ -734,16 +750,16 @@ def _has_reserved_numbers(shipment: str) -> bool:
 	)
 
 
-def _attach_label(parcel, content: bytes) -> str:
+def _attach_label(parcel, content: bytes, *, field: str = "label_file", prefix: str = "label") -> str:
 	"""Save the label as a private File attached to the parcel; returns its URL."""
 	number = re.sub(r"[^A-Za-z0-9_-]", "_", parcel.tracking_number or "")
 	file = frappe.get_doc(
 		{
 			"doctype": "File",
-			"file_name": f"label-{parcel.name}-{number}.pdf",
+			"file_name": f"{prefix}-{parcel.name}-{number}.pdf",
 			"attached_to_doctype": "Shipping Parcel",
 			"attached_to_name": parcel.name,
-			"attached_to_field": "label_file",
+			"attached_to_field": field,
 			"is_private": 1,
 			"content": content,
 		}

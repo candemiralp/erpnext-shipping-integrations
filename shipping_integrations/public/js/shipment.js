@@ -37,6 +37,7 @@ frappe.ui.form.on("Shipment", {
 		}
 		const status = frm.doc.si_label_status || "NOT_REQUESTED";
 		add_void_buttons(frm, status);
+		add_return_buttons(frm, status);
 		const call = (method, args = {}) =>
 			frappe
 				.xcall(`shipping_integrations.shipping.services.labels.${method}`, {
@@ -100,6 +101,122 @@ function add_tracking(frm) {
 			)
 		);
 	}
+}
+
+// --- Returns (story 12)
+
+const RETURNS = "shipping_integrations.shipping.services.returns";
+
+function add_return_buttons(frm, status) {
+	const shipping_role =
+		frappe.user.has_role("Shipping User") || frappe.user.has_role("Shipping Manager");
+	if (status !== "LABELLED" || frm.doc.si_is_return || !shipping_role) {
+		return;
+	}
+	const group = __("Return");
+	frm.add_custom_button(__("Create return"), () => return_dialog(frm), group);
+	frappe.xcall(`${RETURNS}.get_return_state`, { shipment: frm.doc.name }).then((state) => {
+		if (!state.retry) {
+			return;
+		}
+		frm.add_custom_button(
+			__("Retry return label"),
+			() =>
+				frappe
+					.xcall(`${RETURNS}.retry_return_label`, { shipment: frm.doc.name })
+					.then((name) => {
+						frappe.show_alert({
+							message: __("Return {0}: label requested", [name]),
+							indicator: "green",
+						});
+						frm.reload_doc();
+					}),
+			group
+		);
+	});
+}
+
+function return_dialog(frm) {
+	const first = (frm.doc.shipment_parcel || [])[0] || {};
+	const dialog = new frappe.ui.Dialog({
+		title: __("Create return"),
+		fields: [
+			{
+				fieldname: "weight",
+				fieldtype: "Float",
+				label: __("Weight (kg)"),
+				default: first.weight,
+				reqd: 1,
+			},
+			{ fieldname: "reason", fieldtype: "Small Text", label: __("Reason") },
+		],
+		primary_action_label: __("Create return"),
+		primary_action({ weight, reason }) {
+			dialog.hide();
+			const parcels = [
+				{
+					weight,
+					length: first.length,
+					width: first.width,
+					height: first.height,
+					count: 1,
+				},
+			];
+			frappe
+				.xcall(`${RETURNS}.create_return_from_desk`, {
+					shipment: frm.doc.name,
+					parcels,
+					reason,
+				})
+				.then((result) => {
+					if (result.ok) {
+						frappe.set_route("Form", "Shipment", result.shipment);
+					} else {
+						register_return_dialog(frm, result.message, parcels, reason);
+					}
+				});
+		},
+	});
+	dialog.show();
+}
+
+function register_return_dialog(frm, message, parcels, reason) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Register the customer's return"),
+		fields: [
+			{
+				fieldtype: "HTML",
+				options: `<p>${frappe.utils.escape_html(message)}</p>`,
+			},
+			{
+				fieldname: "carrier_code",
+				fieldtype: "Data",
+				label: __("Carrier"),
+				description: __("Carrier code, e.g. postnl or dhl"),
+				reqd: 1,
+			},
+			{
+				fieldname: "tracking_number",
+				fieldtype: "Data",
+				label: __("Tracking Number"),
+				reqd: 1,
+			},
+		],
+		primary_action_label: __("Register"),
+		primary_action({ carrier_code, tracking_number }) {
+			dialog.hide();
+			frappe
+				.xcall(`${RETURNS}.register_customer_return_from_desk`, {
+					shipment: frm.doc.name,
+					carrier_code,
+					tracking_numbers: [tracking_number],
+					parcels,
+					reason,
+				})
+				.then((name) => frappe.set_route("Form", "Shipment", name));
+		},
+	});
+	dialog.show();
 }
 
 // --- Void and duplicate (story 08)

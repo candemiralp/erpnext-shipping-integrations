@@ -307,9 +307,13 @@ class TestRunContents(PrintRunTestCase):
 	def test_return_labels_follow_their_outbound_shipment(self):
 		outbound = self.shipment()
 		out1, out2 = self.parcel(outbound), self.parcel(outbound, parcel_index=2)
-		returned = self.shipment(si_is_return=1, si_return_against=outbound)
+		returned = self.shipment(si_is_return=1, si_return_against=outbound, si_return_mode="In the box")
 		frappe.db.set_value("Shipment", returned, "docstatus", 1)
 		ret = self.parcel(returned, is_return=1)
+		# An on-request return goes to the customer (story 13), not into the box.
+		on_request = self.shipment(si_is_return=1, si_return_against=outbound, si_return_mode="On request")
+		frappe.db.set_value("Shipment", on_request, "docstatus", 1)
+		self.parcel(on_request, is_return=1)
 		other = self.parcel()
 
 		with_returns = self.new_run([out1, out2, other])

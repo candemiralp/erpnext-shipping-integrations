@@ -77,3 +77,25 @@ sha256) and has no webhook pages, and the changelog has no entry for it. The onl
 "Renewed APIs and IT integrations" (19-03-2026):
 https://www.postnl.nl/api/assets/blt43aa441bfc1e29f2/bltc95e471d26d81c25/69bbd1ec6489cb823a37ddcc/questions-and-answers-renewed-apis-and-it-integrations-eng-19032026.pdf
 It announces the webhook and ShippingStatus v4 for the end of 2026, with no technical details.
+
+## Return v4 (story 12)
+
+Downloaded on **2026-11-15** (ADR-017). API version **v4**. The live sandbox swagger is identical to the
+bundle's `src/spec/ReturnV4/ReturnV4.json`. The pages come from the same `2026-04-11-portal.zip` (same sha256),
+converted from HTML to plain Markdown.
+
+| File | Source |
+|---|---|
+| `return-v4.json` | https://api-sandbox.postnl.nl/shipment/delivery/v4/return/generate?swagger (OpenAPI 3.0.0, `info.version` v4) |
+| `return-v4-overview.md` | bundle `future-proof-api-s-v4/endpoints-v4/return-v4/overview.md` |
+| `return-v4-guidelines.md` | bundle `future-proof-api-s-v4/endpoints-v4/return-v4/guidelines.md` |
+| `return-v4-create-return-shipment.md` | bundle `future-proof-api-s-v4/endpoints-v4/return-v4/create-return-shipment.md` |
+| `products-return-nl-be.md` | bundle `future-proof-api-s-v4/reference-data-future-proof-apis/return-products-services-netherlands-and-belgium.md` |
+
+Label in the Box (`returnOptions` on Shipment v4) is described in `reference-codes-v4.md` and the
+v2→v4 product conversion matrix (bundle `product-conversion-matrix-v2-to-v4.md`, not copied).
+
+The `return_*.json` fixtures follow **sandbox captures** of 2026-11-15 (dev account): the response shape is
+kept (no `traceId`, no `warnings`, `outputType` "PDF", `PrintcodeLabel` for retailPrint). The customer
+code, barcodes and PDFs were replaced with the test values. `error_400_return_product.json` is the sandbox's
+answer to a return from DE.

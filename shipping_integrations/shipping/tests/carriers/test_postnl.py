@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from shipping_integrations.shipping.carriers.postnl import mapping, tracking
+from shipping_integrations.shipping.carriers.postnl import mapping, returns, tracking
 from shipping_integrations.shipping.carriers.postnl.adapter import PostNLAdapter
 from shipping_integrations.shipping.core.enums import Direction, Environment, ParcelStatus, ServiceLevel
 from shipping_integrations.shipping.core.errors import (
@@ -44,6 +44,8 @@ PRODUCT_ROWS = {
 	("DE", S.STANDARD): "eu_track_trace",
 	("DE", S.INSURED): "eu_insured_plus",
 }
+# RETURN rows are keyed on the customer's (origin) country (ADR-017).
+RETURN_ROWS = {("NL", S.STANDARD): "return_label", ("BE", S.STANDARD): "return_label"}
 BE_RECEIVER = {
 	"name": "Marie Peeters",
 	"street": "Rue Royale",
@@ -69,14 +71,18 @@ def fixture(name: str) -> dict:
 	return json.loads((FIXTURES / f"{name}.json").read_text())
 
 
-def make_account(rows=None, **overrides):
+def make_account(rows=None, return_rows=None, **overrides):
 	rows = PRODUCT_ROWS if rows is None else rows
+	return_rows = RETURN_ROWS if return_rows is None else return_rows
 	values = {
 		"carrier": "postnl",
 		"credentials": {"api_key": API_KEY},
 		"customer_codes": {"customer_code": "DEVC", "customer_number": "11223344"},
 		"product_map": {
-			(Direction.OUTBOUND, country, service): code for (country, service), code in rows.items()
+			**{(Direction.OUTBOUND, country, service): code for (country, service), code in rows.items()},
+			**{
+				(Direction.RETURN, country, service): code for (country, service), code in return_rows.items()
+			},
 		},
 	}
 	return factories.make_account(**{**values, **overrides})
@@ -504,8 +510,9 @@ class TestPostNLAdapter(unittest.TestCase):
 
 	def test_capabilities(self):
 		caps = PostNLAdapter.capabilities
-		self.assertEqual(caps.directions, {Direction.OUTBOUND})
+		self.assertEqual(caps.directions, {Direction.OUTBOUND, Direction.RETURN})
 		self.assertTrue(caps.multi_parcel and caps.reserve_tracking_numbers and caps.tracking_pull)
+		self.assertTrue(caps.return_in_box)
 		self.assertFalse(caps.void or caps.find_by_reference or caps.tracking_push)
 		self.assertEqual(caps.required_credentials, {"api_key", "customer_code", "customer_number"})
 		self.assertEqual(PostNLAdapter.display_name(), "PostNL")
@@ -529,7 +536,6 @@ class TestPostNLAdapter(unittest.TestCase):
 
 	def test_rejected_requests(self):
 		cases = [
-			(make_request(direction=Direction.RETURN), "does not support RETURN"),
 			(make_request({"country": "US"}), "does not ship OUTBOUND from NL to US"),
 			(
 				make_request(parcels=(factories.make_parcel(1, weight_kg=Decimal("32")),)),
@@ -570,7 +576,7 @@ class TestPostNLAdapter(unittest.TestCase):
 		)
 		self.assert_invalid(
 			make_request(BE_RECEIVER),
-			"which PostNL offers only to NL",
+			"which PostNL offers only for NL",
 			make_account({("BE", S.STANDARD): "age_check_18"}),
 		)
 		self.assert_invalid(
@@ -591,7 +597,8 @@ class TestPostNLAdapter(unittest.TestCase):
 		for origin, destination, direction in (
 			("BE", "NL", Direction.OUTBOUND),
 			("NL", "FR", Direction.OUTBOUND),
-			("NL", "NL", Direction.RETURN),
+			("DE", "NL", Direction.RETURN),  # Return v4 has no international returns
+			("NL", "DE", Direction.RETURN),
 		):
 			with self.subTest(origin=origin, destination=destination, direction=direction):
 				self.assertEqual(
@@ -863,3 +870,280 @@ class TestPartnerBarcode(unittest.TestCase):
 	def test_domestic_label_has_none(self):
 		result = mapping.from_postnl_labels(fixture("labelconfirm_nl_single"), make_request())
 		self.assertIsNone(result.parcels[0].partner_tracking_number)
+
+
+# --- Returns (story 12, ADR-017)
+
+NL_CUSTOMER = {"name": "Jan Jansen", "phone": "0612345678"}  # factories' default address is in NL
+BE_CUSTOMER = {**BE_RECEIVER, "phone": "+32470123456"}
+DE_CUSTOMER = {**DE_RECEIVER, "phone": "+4915112345678"}
+
+
+def make_return_request(customer=None, **overrides):
+	"""A return: the customer sends, the company (factories' sender) receives."""
+	values = {
+		"direction": Direction.RETURN,
+		"sender": factories.make_address(**{**NL_CUSTOMER, **(customer or {})}),
+		"receiver": factories.make_sender(),
+	}
+	return factories.make_request(**{**values, **overrides})
+
+
+class ReturnSession(RoutedSession):
+	"""Answers Return v4 with the return fixture, status calls as `RoutedSession`."""
+
+	def request(self, method, url, **kwargs):
+		if url.endswith(mapping.RETURN_PATH):
+			self.calls.append({"method": method, "url": url, **kwargs})
+			return response(200, fixture(self.label_fixture))
+		return super().request(method, url, **kwargs)
+
+
+class _PostNLReturnContract(_PostNLContract):
+	label_fixture = "return_nl_label"
+	customer = None
+
+	def make_adapter(self):
+		account = make_account()
+		session = ReturnSession(self.label_fixture, STATUS_FIXTURES)
+		client = CarrierHttpClient(
+			session,
+			auth=PostNLAdapter.make_auth(account, cache=None, session=session),
+			parse_error=PostNLAdapter.parse_error,
+			secrets=[API_KEY],
+			sleep=lambda seconds: None,
+		)
+		return PostNLAdapter(client)
+
+	def make_request(self):
+		return make_return_request(self.customer)
+
+
+class TestPostNLReturnContractNL(_PostNLReturnContract, unittest.TestCase):
+	pass
+
+
+class TestPostNLReturnContractBE(_PostNLReturnContract, unittest.TestCase):
+	label_fixture = "return_be_label"
+	customer = BE_CUSTOMER
+
+
+class TestReturnMapping(unittest.TestCase):
+	def setUp(self):
+		self.account = make_account()
+
+	def test_nl_body_swaps_the_roles(self):
+		body = returns.to_postnl_return(make_return_request(), self.account)
+		self.assertEqual(
+			body,
+			{
+				"receiver": {
+					"customerNumber": "11223344",
+					"customerCode": "DEVC",
+					"address": {
+						"street": "Industrieweg",
+						"houseNumber": "10",
+						"postalCode": "3542AD",
+						"city": "Utrecht",
+						"countryIso": "NL",
+						"companyName": "Magnatlas B.V.",
+					},
+					"contact": {"email": "jan@example.com"},
+				},
+				"sender": {
+					"address": {
+						"street": "Damrak",
+						"houseNumber": "1",
+						"postalCode": "1012LG",
+						"city": "Amsterdam",
+						"countryIso": "NL",
+					},
+					"contact": {
+						"lastName": "Jan Jansen",
+						"email": "jan@example.com",
+						"mobileNumber": "0612345678",
+					},
+				},
+				"labelSettings": {
+					"printMethod": "consumerPrint",
+					"outputType": "pdf",
+					"pageOrientation": "portrait",
+				},
+				"returnOptions": {"domestic": {"returnPeriod": "35"}},
+				"items": [
+					{
+						"dimensions": {"weight": 1500},
+						"customerReferences": {"shipmentReference": "SHIPMENT-00001"},
+					}
+				],
+				"shipmentType": "parcel",
+			},
+		)
+
+	def test_return_code_is_retail_print(self):
+		account = make_account(return_rows={("NL", S.STANDARD): "return_code"})
+		body = returns.to_postnl_return(make_return_request(), account)
+		self.assertEqual(body["labelSettings"]["printMethod"], "retailPrint")
+
+	def test_product_per_origin_country(self):
+		account = make_account(
+			return_rows={("NL", S.STANDARD): "return_label", ("BE", S.STANDARD): "return_code"}
+		)
+		body = returns.to_postnl_return(make_return_request(BE_CUSTOMER), account)
+		self.assertEqual(body["labelSettings"]["printMethod"], "retailPrint")
+		self.assertEqual(body["sender"]["address"]["countryIso"], "BE")
+		self.assertEqual(body["sender"]["address"]["houseNumberAddition"], "bus 3")
+
+		nl_only = make_account(return_rows={("NL", S.STANDARD): "return_label"})
+		with self.assertRaisesRegex(CapabilityError, "no PostNL RETURN product for STANDARD for BE"):
+			returns.to_postnl_return(make_return_request(BE_CUSTOMER), nl_only)
+
+	def test_reserved_barcode_is_sent(self):
+		request = make_return_request(reserved_tracking_numbers=("3SDEVC000000021",))
+		body = returns.to_postnl_return(request, self.account)
+		self.assertEqual(body["items"][0]["barcode"], "3SDEVC000000021")
+
+	def test_tokens_belong_to_their_direction(self):
+		outbound_token = make_account(return_rows={("NL", S.STANDARD): "standard"})
+		with self.assertRaisesRegex(CapabilityError, "'standard' is not a PostNL return product"):
+			returns.to_postnl_return(make_return_request(), outbound_token)
+		return_token = make_account({("NL", S.STANDARD): "return_label"})
+		with self.assertRaisesRegex(CapabilityError, "'return_label' is not a PostNL product"):
+			mapping.to_postnl_shipment(make_request(), return_token)
+
+	def test_more_than_one_parcel_is_refused_before_any_call(self):
+		adapter, session = make_adapter()
+		with self.assertRaisesRegex(CapabilityError, "one parcel per return"):
+			adapter.create_labels(self.account, make_return_request(parcel_count=2))
+		self.assertEqual(session.calls, [])
+
+
+class TestReturnValidation(unittest.TestCase):
+	def setUp(self):
+		self.account = make_account()
+		self.adapter = PostNLAdapter(None)
+
+	def test_valid_returns(self):
+		for case, request in {
+			"NL": make_return_request(),
+			"BE": make_return_request(BE_CUSTOMER),
+			"BE to a BE return address": make_return_request(
+				BE_CUSTOMER, receiver=factories.make_sender(**{**BE_RECEIVER, "name": "Depot"})
+			),
+			"31.5 kg": make_return_request(parcels=(factories.make_parcel(1, weight_kg=Decimal("31.5")),)),
+		}.items():
+			with self.subTest(case=case):
+				self.assertEqual(self.adapter.validate(self.account, request), [])
+
+	def test_rejected_returns(self):
+		cases = [
+			(make_return_request(DE_CUSTOMER), "does not ship RETURN from DE to NL"),
+			(make_return_request(parcel_count=2), "one parcel per return"),
+			(
+				make_return_request(parcels=(factories.make_parcel(1, weight_kg=Decimal("32")),)),
+				"maximum of 31.5 kg",
+			),
+			(make_return_request({"email": None}), "Sender email is required by PostNL for returns"),
+			(make_return_request({"phone": None}), "Sender mobile number is required by PostNL for returns"),
+			(make_return_request({"name": "N" * 36}), "Sender name is longer than PostNL's 35 characters"),
+		]
+		for request, expected in cases:
+			with self.subTest(expected=expected):
+				violations = self.adapter.validate(self.account, request)
+				self.assertTrue(any(expected in v for v in violations), violations)
+
+	def test_return_services_by_origin(self):
+		for origin, destination, expected in (
+			("NL", "NL", {S.STANDARD}),
+			("BE", "NL", {S.STANDARD}),
+			("BE", "BE", {S.STANDARD}),
+			("NL", "BE", {S.STANDARD}),
+			("DE", "NL", set()),
+		):
+			with self.subTest(origin=origin, destination=destination):
+				self.assertEqual(
+					self.adapter.available_services(
+						self.account, origin=origin, destination=destination, direction=Direction.RETURN
+					),
+					expected,
+				)
+		only_be = make_account(return_rows={("BE", S.STANDARD): "return_label"})
+		self.assertEqual(
+			self.adapter.available_services(
+				only_be, origin="NL", destination="NL", direction=Direction.RETURN
+			),
+			frozenset(),
+		)
+
+
+class TestReturnLabels(unittest.TestCase):
+	def test_create_labels_calls_return_v4(self):
+		account = make_account()
+		adapter, session = make_adapter("return_nl_label", account=account)
+		result = adapter.create_labels(account, make_return_request())
+
+		(call,) = session.calls
+		self.assertEqual((call["method"], call["url"]), ("POST", SANDBOX + mapping.RETURN_PATH))
+		self.assertEqual(call["headers"]["apikey"], API_KEY)
+		self.assertEqual(call["timeout"], (5, 60))  # connect, read
+		(label,) = result.parcels
+		self.assertEqual((label.index, label.tracking_number), (1, "3SDEVC000000021"))
+		self.assertTrue(label.label.startswith(b"%PDF"))
+		self.assertIsNone(label.return_code)
+		self.assertIsNone(label.return_code_label)
+		today = datetime.now(timezone(timedelta(hours=1))).date()
+		self.assertIn((label.expires_on - today).days, (34, 35, 36))  # 35 days, Amsterdam date
+		self.assertEqual(result.carrier_shipment_id, "3SDEVC000000021")
+
+	def test_return_code_and_expiry(self):
+		account = make_account(return_rows={("NL", S.STANDARD): "return_code"})
+		result = returns.from_postnl_return(
+			fixture("return_code"), make_return_request(), account, today=datetime(2026, 11, 15).date()
+		)
+		(label,) = result.parcels
+		self.assertEqual(label.return_code, "3SDEVC000000023")  # PostNL's code is the barcode
+		self.assertTrue(label.return_code_label.startswith(b"%PDF"))
+		self.assertTrue(label.label.startswith(b"%PDF"))
+		self.assertEqual(label.expires_on, datetime(2026, 12, 20).date())
+
+	def test_printable_label_ignores_nothing_else(self):
+		"""consumerPrint: the parcel label only, no code."""
+		result = returns.from_postnl_return(
+			fixture("return_be_label"),
+			make_return_request(BE_CUSTOMER),
+			make_account(),
+			today=datetime(2026, 11, 15).date(),
+		)
+		self.assertIsNone(result.parcels[0].return_code)
+
+	def test_malformed_return_responses(self):
+		account = make_account()
+		code_account = make_account(return_rows={("NL", S.STANDARD): "return_code"})
+		request = make_return_request()
+		no_code = fixture("return_nl_label")
+		not_pdf = fixture("return_nl_label")
+		not_pdf["items"][0]["labels"][0]["label"] = "aGVsbG8="
+		two_items = fixture("return_nl_label")
+		two_items["items"] *= 2
+		cases = [
+			({"items": []}, account, request, "0 return labels for 1 parcel"),
+			(two_items, account, request, "2 return labels for 1 parcel"),
+			({"items": [{"labels": []}]}, account, request, "no barcode"),
+			(not_pdf, account, request, "is not a PDF"),
+			(no_code, code_account, request, "no return code label"),
+			(
+				fixture("return_nl_label"),
+				account,
+				dataclasses.replace(request, reserved_tracking_numbers=("3SDEVC000000099",)),
+				"was not requested",
+			),
+		]
+		for payload, acc, req, expected in cases:
+			with self.subTest(expected=expected), self.assertRaisesRegex(CarrierServerError, expected):
+				returns.from_postnl_return(payload, req, acc, today=datetime(2026, 11, 15).date())
+
+	def test_rejected_route_is_a_validation_error(self):
+		adapter, _session = make_adapter(error(400, "error_400_return_product"))
+		with self.assertRaises(CarrierValidationError) as caught:
+			adapter.create_labels(make_account(), make_return_request())
+		self.assertIn("can not be mapped to a Product", str(caught.exception.violations))

@@ -1,14 +1,17 @@
-"""PostNL: pre-announced outbound labels for NL, BE and DE through the v4 APIs (ADR-008), and their
-status through Shippingstatus v2 (ADR-014).
+"""PostNL: pre-announced outbound labels for NL, BE and DE through the v4 APIs (ADR-008), return labels
+from NL and BE through Return v4 (ADR-017), and their status through Shippingstatus v2 (ADR-014).
 
-Barcodes are reserved first (Barcode v4), then one Shipment v4 call creates the labels and the
-pre-announcement. Re-sending the same barcodes is how an ambiguous outcome is resolved.
+Barcodes are reserved first (Barcode v4), then one Shipment v4 (or Return v4) call creates the labels and
+the pre-announcement. Re-sending the same barcodes is how an ambiguous outcome is resolved.
 """
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from ...core.adapter import BaseAdapter, Capabilities
 from ...core.enums import Direction, LabelFormat, ServiceLevel
 from ...core.errors import CarrierServerError
-from . import auth, mapping, tracking
+from . import auth, mapping, returns, tracking
 
 LABEL_TIMEOUT = 60  # seconds to read a label response (overview §3.2)
 
@@ -16,20 +19,21 @@ LABEL_TIMEOUT = 60  # seconds to read a label response (overview §3.2)
 _MAX_LENGTHS = (("name", 35), ("company", 35), ("street", 95), ("house_number_addition", 10), ("city", 35))
 _EMAIL_MAX = 50
 _MOBILE_LENGTH = (7, 17)
+_AMSTERDAM = ZoneInfo("Europe/Amsterdam")
 
 
 class PostNLAdapter(BaseAdapter):
 	code = "postnl"
 	title = "PostNL"
 	capabilities = Capabilities(
-		directions=frozenset({Direction.OUTBOUND}),
+		directions=frozenset({Direction.OUTBOUND, Direction.RETURN}),
 		multi_parcel=True,
 		void=False,
 		reserve_tracking_numbers=True,
 		find_by_reference=False,
 		tracking_pull=True,  # Shippingstatus v2 (ADR-014)
 		tracking_push=False,
-		return_in_box=False,
+		return_in_box=True,  # a Return v4 label printed with the outbound one (ADR-017)
 		label_formats=frozenset({LabelFormat.PDF_A6_PORTRAIT}),
 		required_credentials=frozenset({"api_key", "customer_code", "customer_number"}),
 	)
@@ -47,12 +51,19 @@ class PostNLAdapter(BaseAdapter):
 		self._reserve(account, 1, operation="ping")
 
 	def available_services(self, account, *, origin, destination, direction):
-		if origin != mapping.ORIGIN or destination not in mapping.DESTINATIONS:
+		if direction == Direction.RETURN:
+			# Rows are keyed on the customer's country, which is the origin of a return.
+			served = origin in mapping.RETURN_ORIGINS and destination in mapping.RETURN_DESTINATIONS
+			customer_country = origin
+		else:
+			served = origin == mapping.ORIGIN and destination in mapping.DESTINATIONS
+			customer_country = destination
+		if not served:
 			return frozenset()
 		return frozenset(
 			service
 			for (row_direction, country, service) in account.product_map
-			if row_direction == direction and country == destination
+			if row_direction == direction and country == customer_country
 		)
 
 	def validate(self, account, request):
@@ -68,6 +79,8 @@ class PostNLAdapter(BaseAdapter):
 			violations.append(
 				f"Carrier Account {account.name} needs a PostNL customer code and customer number"
 			)
+		if request.direction == Direction.RETURN:
+			return violations + _return_problems(request)
 
 		country = request.receiver.country
 		count = len(request.parcels)
@@ -102,16 +115,23 @@ class PostNLAdapter(BaseAdapter):
 		return self._reserve(account, count, operation="reserve_tracking_numbers")
 
 	def create_labels(self, account, request):
-		payload = mapping.to_postnl_shipment(request, account)  # CapabilityError before any call
+		# CapabilityError before any call
+		if request.direction == Direction.RETURN:
+			path, payload = mapping.RETURN_PATH, returns.to_postnl_return(request, account)
+		else:
+			path, payload = mapping.SHIPMENT_PATH, mapping.to_postnl_shipment(request, account)
 		response = self.http.request(
 			"POST",
-			self._url(account, mapping.SHIPMENT_PATH),
+			self._url(account, path),
 			json=payload,
 			timeout=LABEL_TIMEOUT,
 			operation="create_labels",
 			idempotent=False,  # an ambiguous outcome is resolved by re-sending the reserved barcodes
 		)
-		return mapping.from_postnl_labels(_json(response, "create_labels"), request)
+		body = _json(response, "create_labels")
+		if request.direction == Direction.RETURN:
+			return returns.from_postnl_return(body, request, account, today=datetime.now(_AMSTERDAM).date())
+		return mapping.from_postnl_labels(body, request)
 
 	def fetch_tracking(self, account, tracking_numbers):
 		return tracking.fetch_tracking(self, account, tracking_numbers)
@@ -141,6 +161,28 @@ def _json(response, operation: str):
 		raise CarrierServerError(
 			f"{operation}: PostNL returned a response that is not JSON", details={"operation": operation}
 		) from None
+
+
+def _return_problems(request) -> list[str]:
+	"""Return v4 rules: one parcel, the consumer's email and mobile, the company's name."""
+	problems = []
+	if len(request.parcels) != 1:
+		problems.append(f"PostNL takes one parcel per return (got {len(request.parcels)})")
+	for parcel in request.parcels:
+		if parcel.weight_kg > mapping.MAX_WEIGHT_KG:
+			problems.append(
+				f"Parcel {parcel.index}: {parcel.weight_kg} kg is more than PostNL's maximum of "
+				f"{mapping.MAX_WEIGHT_KG} kg"
+			)
+	if not request.sender.email:
+		problems.append("Sender email is required by PostNL for returns")
+	if not request.sender.phone:
+		problems.append("Sender mobile number is required by PostNL for returns")
+	if not (request.receiver.company or request.receiver.name):
+		problems.append("Receiver company name is required by PostNL for returns")
+	problems += _length_problems("Sender", request.sender)
+	problems += _length_problems("Receiver", request.receiver)
+	return problems
 
 
 def _length_problems(role: str, address) -> list[str]:

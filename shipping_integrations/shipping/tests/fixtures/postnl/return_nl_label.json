@@ -1,0 +1,15 @@
+{
+	"items": [
+		{
+			"shipmentReference": "SHIPMENT-00001",
+			"labels": [
+				{
+					"label": "JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqCjIgMCBvYmo8PC9UeXBlL1BhZ2VzL0tpZHNbMyAwIFJdL0NvdW50IDE+PmVuZG9iagozIDAgb2JqPDwvVHlwZS9QYWdlL1BhcmVudCAyIDAgUi9NZWRpYUJveFswIDAgMjgzIDQyNV0+PmVuZG9iagp0cmFpbGVyPDwvUm9vdCAxIDAgUj4+CiUlRU9GCg==",
+					"outputType": "PDF",
+					"labelType": "Label"
+				}
+			],
+			"barcode": "3SDEVC000000021"
+		}
+	]
+}

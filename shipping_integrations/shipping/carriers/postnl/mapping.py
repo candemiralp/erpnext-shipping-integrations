@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Any
 
-from ...core.enums import Environment, ParcelStatus
+from ...core.enums import Direction, Environment, ParcelStatus
 from ...core.errors import CapabilityError, CarrierServerError
 from ...core.model import AccountConfig, Address, LabelResult, ParcelLabel, ShipmentRequest
 
@@ -20,6 +20,7 @@ BASE_URLS = {
 	Environment.PRODUCTION: "https://api.postnl.nl",
 }
 SHIPMENT_PATH = "/shipment/delivery/v4/labelconfirm"
+RETURN_PATH = "/shipment/delivery/v4/return/generate"  # Return v4 (ADR-017)
 BARCODE_PATH = "/shipment/delivery/v4/barcode"
 STATUS_PATH = "/shipment/v2/status/barcode/{barcode}"  # Shippingstatus v2: v4 doesn't exist yet (ADR-014)
 TRACK_AND_TRACE_URL = "https://jouw.postnl.nl/track-and-trace/{barcode}-{country}-{postcode}"
@@ -28,6 +29,9 @@ ORIGIN = "NL"
 DOMESTIC = frozenset({"NL", "BE"})  # domestic services and multicollo
 EU = frozenset({"DE"})  # Parcel EU: a bundle instead of services, one parcel per shipment
 DESTINATIONS = DOMESTIC | EU
+# Return v4 routes: NL→NL, NL→BE, BE→BE, BE→NL. No international returns yet, so none from DE (ADR-017).
+RETURN_ORIGINS = frozenset({"NL", "BE"})
+RETURN_DESTINATIONS = frozenset({"NL", "BE"})
 MAX_WEIGHT_KG = Decimal("31.5")
 MAX_ITEMS = 50
 LABEL_SETTINGS = {"outputType": "pdf", "pageOrientation": "portrait", "resolution": "200"}
@@ -97,6 +101,7 @@ class Product:
 	bundle: str | None = None  # internationalShipmentData.bundle
 	insured: bool = False  # sends the request's insured value as services.insuredValue
 	max_insured: Decimal | None = None
+	print_method: str | None = None  # returns: labelSettings.printMethod
 
 
 PRODUCTS = {
@@ -109,32 +114,50 @@ PRODUCTS = {
 	"eu_insured": Product(EU, bundle="insured", max_insured=Decimal(50)),
 	"eu_insured_plus": Product(EU, bundle="insured_plus", max_insured=Decimal(500)),
 }
+# RETURN rows are keyed on the origin (the customer's country).
+RETURN_PRODUCTS = {
+	"return_label": Product(RETURN_ORIGINS, print_method="consumerPrint"),  # label printed by the customer
+	"return_code": Product(RETURN_ORIGINS, print_method="retailPrint"),  # code shown at a PostNL point
+}
+
+
+def customer_country(request: ShipmentRequest) -> str:
+	"""The country product rows are keyed on: the destination outbound, the origin for returns."""
+	return request.sender.country if request.direction == Direction.RETURN else request.receiver.country
 
 
 def products(account: AccountConfig, request: ShipmentRequest) -> tuple[list[Product], list[str]]:
 	"""The products for the request's service and options, and every problem with the mapped rows.
 	A service without a row is not listed here: `available_services` already leaves it out."""
-	country = request.receiver.country
+	country = customer_country(request)
+	table = RETURN_PRODUCTS if request.direction == Direction.RETURN else PRODUCTS
+	kind = "return product" if request.direction == Direction.RETURN else "product"
 	found, problems = [], []
 	for service in sorted(request.services, key=lambda s: s.value):
 		row = account.product_map.get((request.direction, country, service))
 		if row is None:
 			continue
 		for token in (part.strip() for part in row.split("+")):
-			product = PRODUCTS.get(token)
+			product = table.get(token)
 			if product is None:
 				problems.append(
-					f"Carrier Account {account.name} maps {service.value} to {country} to {row!r}: "
-					f"{token!r} is not a PostNL product ({', '.join(PRODUCTS)})"
+					f"Carrier Account {account.name} maps {request.direction.value} {service.value} for "
+					f"{country} to {row!r}: {token!r} is not a PostNL {kind} ({', '.join(table)})"
 				)
 			elif country not in product.countries:
 				problems.append(
-					f"Carrier Account {account.name} maps {service.value} to {country} to {token!r}, "
-					f"which PostNL offers only to {', '.join(sorted(product.countries))}"
+					f"Carrier Account {account.name} maps {request.direction.value} {service.value} for "
+					f"{country} to {token!r}, which PostNL offers only for "
+					f"{', '.join(sorted(product.countries))}"
 				)
 			else:
 				found.append(product)
 	bundles = sorted({p.bundle for p in found if p.bundle})
+	methods = sorted({p.print_method for p in found if p.print_method})
+	if len(methods) > 1:
+		problems.append(
+			f"PostNL takes one return product per return from {country}, got {', '.join(methods)}"
+		)
 	if len(bundles) > 1:
 		problems.append(f"PostNL takes one product per shipment to {country}, got {', '.join(bundles)}")
 	if any(p.insured for p in found) and not request.insured_value:
@@ -144,7 +167,7 @@ def products(account: AccountConfig, request: ShipmentRequest) -> tuple[list[Pro
 
 def products_for(account: AccountConfig, request: ShipmentRequest) -> list[Product]:
 	"""Like `products`, but every unmapped service or bad row raises `CapabilityError`."""
-	country = request.receiver.country
+	country = customer_country(request)
 	found, problems = products(account, request)
 	missing = [
 		s.value
@@ -153,7 +176,9 @@ def products_for(account: AccountConfig, request: ShipmentRequest) -> list[Produ
 	]
 	if missing:
 		problems.insert(
-			0, f"Carrier Account {account.name} has no PostNL product for {', '.join(missing)} to {country}"
+			0,
+			f"Carrier Account {account.name} has no PostNL {request.direction.value} product for "
+			f"{', '.join(missing)} for {country}",
 		)
 	if problems:
 		raise CapabilityError("; ".join(problems), details={"account": account.name, "violations": problems})

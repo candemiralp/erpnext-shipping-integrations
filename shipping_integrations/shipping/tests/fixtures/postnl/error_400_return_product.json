@@ -1,0 +1,11 @@
+{
+	"type": "https://www.rfc-editor.org/rfc/rfc9457.html",
+	"title": "One or more business errors occurred",
+	"status": 400,
+	"errors": {
+		"request": [
+			"Provided services can not be mapped to a Product. Please refer to the product page for valid combinations."
+		]
+	},
+	"traceId": "00-d87aa8a0638e310c3e7840fca924b4c1-f5b03081d70b25c0-01"
+}

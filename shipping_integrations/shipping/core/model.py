@@ -129,6 +129,7 @@ class ParcelLabel:
 	carrier_label_id: str | None
 	tracking_url: str | None
 	return_code: str | None = None  # returns: QR/ID the customer shows
+	return_code_label: bytes | None = None  # returns: the carrier's printable code (PDF), if any
 	expires_on: date | None = None
 	partner_tracking_number: str | None = None  # cross-border: the last-mile partner's number
 

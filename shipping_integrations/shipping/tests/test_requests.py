@@ -13,9 +13,11 @@ from shipping_integrations.shipping.tests.utils import (
 	COMPANY,
 	TEST_CARRIERS,
 	carrier_hooks,
+	company_address,
 	customer_address,
 	customer_contact,
 	ensure_company,
+	ensure_customer,
 	make_account,
 	make_shipment,
 )
@@ -212,11 +214,54 @@ class TestBuildRequest(RequestTestCase):
 		)
 
 	def test_returns_swap_sender_and_receiver(self):
+		# A return (story 12) is picked up at the customer and delivered to the return address.
 		self.account = make_account("_Test Returns", carrier="fake_returns").name
-		request = build_request(self.shipment(si_is_return=1))
+		request = build_request(
+			self.shipment(
+				si_is_return=1,
+				pickup_from_type="Customer",
+				pickup_company=None,
+				pickup_customer=ensure_customer(),
+				pickup_address_name=self.nl,
+				pickup_contact_name=self.contact,
+				delivery_to_type="Company",
+				delivery_company=COMPANY,
+				delivery_address_name=company_address(),
+				delivery_contact_name=None,
+			)
+		)
 		self.assertEqual(request.direction, Direction.RETURN)
-		self.assertEqual((request.sender.name, request.sender.street), ("Jan Jansen", "Kerkstraat"))
+		self.assertEqual(
+			(request.sender.name, request.sender.company, request.sender.street, request.sender.email),
+			("Jan Jansen", "_Test Shipping Customer", "Kerkstraat", "jan@example.com"),
+		)
 		self.assertEqual((request.receiver.company, request.receiver.street), (COMPANY, "Industrieweg"))
+
+	def test_return_uses_the_return_address(self):
+		other = frappe.db.get_value("Address", {"address_title": "_Test Return Depot"}) or (
+			frappe.get_doc(
+				{
+					"doctype": "Address",
+					"address_title": "_Test Return Depot",
+					"address_line1": "Depotweg 3",
+					"city": "Utrecht",
+					"pincode": "3542AB",
+					"country": "Netherlands",
+					"links": [{"link_doctype": "Company", "link_name": COMPANY}],
+				}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
+		self.account = make_account("_Test Returns", carrier="fake_returns", return_address=other).name
+		shipment = self.shipment(
+			si_is_return=1,
+			pickup_from_type="Customer",
+			pickup_customer=ensure_customer(),
+			pickup_address_name=self.nl,
+			pickup_contact_name=self.contact,
+		)
+		self.assertEqual(build_request(shipment).receiver.street, "Depotweg")
 
 	def test_every_problem_at_once(self):
 		bad = customer_address("_Test NL bad", "Kerkstraat", "1234", "Amsterdam", "Netherlands")

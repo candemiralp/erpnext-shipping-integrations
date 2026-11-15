@@ -16,6 +16,7 @@ from shipping_integrations.shipping.tests.utils import (
 	API_KEY,
 	CLIENT_ID,
 	CLIENT_SECRET,
+	COMPANY,
 	OTHER_COMPANY,
 	TEST_CARRIERS,
 	WEBHOOK_SECRET,
@@ -69,9 +70,29 @@ class TestCarrierAccountValidation(AccountTestCase):
 		self.assertEqual(account.return_address, account.sender_address, "return address defaults to sender")
 
 	def test_explicit_return_address_kept(self):
-		other = company_address(OTHER_COMPANY)
-		account = make_account(return_address=other)
-		self.assertEqual(account.return_address, other)
+		company_address()  # the default Address Template
+		depot = frappe.db.get_value("Address", {"address_title": "_Test Return Depot"}) or (
+			frappe.get_doc(
+				{
+					"doctype": "Address",
+					"address_title": "_Test Return Depot",
+					"address_line1": "Depotweg 3",
+					"city": "Utrecht",
+					"pincode": "3542AB",
+					"country": "Netherlands",
+					"links": [{"link_doctype": "Company", "link_name": COMPANY}],
+				}
+			)
+			.insert(ignore_permissions=True)
+			.name
+		)
+		account = make_account(return_address=depot)
+		self.assertEqual(account.return_address, depot)
+
+	def test_return_address_of_another_company(self):
+		# A return Shipment is delivered to it, and ERPNext requires the company's own address (story 12).
+		with self.assertRaisesRegex(frappe.ValidationError, "Return Address .* does not belong to company"):
+			make_account(return_address=company_address(OTHER_COMPANY))
 
 	def test_unregistered_carrier(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "not registered"):
