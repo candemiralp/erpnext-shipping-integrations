@@ -25,7 +25,8 @@ from frappe.utils import add_days, add_to_date, cint, escape_html, get_system_ti
 
 from ..core.events import EVENT_TYPES, DeliverLater, build_payload, handlers_for, retry_delay
 from ..http.redaction import truncate
-from .log import log_once, notify, write_log
+from .log import log_once, write_log
+from .monitoring import alert
 
 HOOK = "shipping_event_handlers"
 EVENT, DELIVERY = "Shipping Event", "Shipping Event Delivery"
@@ -235,14 +236,17 @@ def _failed(row, event, exc: Exception) -> str:
 	)
 	reference = (DELIVERY, row.name)
 	log_once("event_handler", row.handler, error=exc, reference=reference)
-	if status == "Dead" and log_once(
-		"event_dead", row.handler, error=f"Gave up delivering {event.name} after {attempts} attempts: {exc}"
-	):
-		notify(
+	if status == "Dead":
+		log_once(
+			"event_dead",
+			row.handler,
+			error=f"Gave up delivering {event.name} after {attempts} attempts: {exc}",
+		)
+		alert(
+			"delivery_dead",
 			_("Shipping event {0}: handler {1} failed {2} times and was given up").format(
 				event.name, row.handler, attempts
 			),
-			role=frappe.db.get_single_value("Shipping Settings", "notify_role"),
 			doctype=DELIVERY,
 			name=row.name,
 		)
@@ -265,6 +269,8 @@ def _update(name: str, **values) -> None:
 
 def sweep() -> None:
 	"""Every 5 minutes: queue the job that dispatches every pending event (one at a time)."""
+	if not cint(frappe.db.get_single_value("Shipping Settings", "enabled")):
+		return
 	frappe.enqueue(
 		dispatch_pending, queue="short", job_id=SWEEP_JOB_ID, deduplicate=True, enqueue_after_commit=True
 	)
@@ -289,9 +295,9 @@ def dispatch_pending() -> None:
 			_commit()
 
 
-def delete_old_events() -> None:
-	"""Daily: delete Dispatched events older than 90 days whose deliveries are all Done, with their
-	deliveries. Events with a Dead delivery are kept."""
+def delete_old_events() -> int:
+	"""Retention (story 14): delete Dispatched events older than 90 days whose deliveries are all Done,
+	with their deliveries; returns how many events. Events with a Dead delivery are kept."""
 	event, delivery = DocType(EVENT), DocType(DELIVERY)
 	not_done = frappe.qb.from_(delivery).select(delivery.event).where(delivery.status != "Done")
 	names = (
@@ -307,6 +313,7 @@ def delete_old_events() -> None:
 		chunk = names[start : start + 500]
 		frappe.db.delete(DELIVERY, {"event": ("in", chunk)})
 		frappe.db.delete(EVENT, {"name": ("in", chunk)})
+	return len(names)
 
 
 # --- Desk

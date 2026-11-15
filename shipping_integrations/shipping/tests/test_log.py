@@ -136,8 +136,9 @@ class TestDeleteOldLogs(LogTestCase):
 		self.assertTrue(frappe.db.exists("Shipping Log", old))
 
 	def test_daily_job_registered(self):
+		# Through the retention job (story 14).
 		self.assertIn(
-			"shipping_integrations.shipping.services.log.delete_old_logs",
+			"shipping_integrations.shipping.services.retention.run",
 			frappe.get_hooks("scheduler_events")["daily"],
 		)
 

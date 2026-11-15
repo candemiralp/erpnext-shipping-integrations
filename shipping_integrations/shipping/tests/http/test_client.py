@@ -288,7 +288,30 @@ class TestThrottle(ClientTestCase):
 		self.get(client)
 		self.assertEqual(len(calls), 2)
 
-	def test_refusal_stops_the_call(self):
+	def test_refusal_waits_for_the_next_window(self):
+		refusals = [CarrierRateLimitError("over our limit", retry_after=12.5)]
+
+		def throttle():
+			if refusals:
+				raise refusals.pop()
+
+		client = self.make(response(201), throttle=throttle)
+		self.assertEqual(self.post(client).status_code, 201)  # nothing was sent: a label call waits too
+		self.assertEqual(self.sleeps, [12.5])
+		self.assertEqual(len(self.session.calls), 1)
+
+	def test_wait_is_capped_at_60(self):
+		refusals = [CarrierRateLimitError("over our limit", retry_after=500)]
+
+		def throttle():
+			if refusals:
+				raise refusals.pop()
+
+		client = self.make(response(200), throttle=throttle)
+		self.get(client)
+		self.assertEqual(self.sleeps, [MAX_RETRY_AFTER])
+
+	def test_persistent_refusal_stops_the_call(self):
 		def refuse():
 			raise CarrierRateLimitError("over our limit", retry_after=30)
 
@@ -296,6 +319,7 @@ class TestThrottle(ClientTestCase):
 		with self.assertRaises(CarrierRateLimitError):
 			self.get(client)
 		self.assertEqual(self.session.calls, [])
+		self.assertEqual(self.sleeps, [30, 30, 30])
 		self.assertIsInstance(self.records[0].error, CarrierRateLimitError)
 		self.assertIsNone(self.records[0].status_code)
 

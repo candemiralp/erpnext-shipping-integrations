@@ -26,9 +26,9 @@ from ..core.errors import CarrierAuthError, ShippingError
 from ..core.model import TrackingEvent
 from ..core.schedule import is_stalled, next_poll
 from ..core.status import FINAL, aggregate, apply_event
-from . import accounts, desk, registry  # desk → labels → tracking: use desk's names at call time
+from . import accounts, desk, monitoring, registry  # desk → labels → tracking: use desk's names at call time
 from .events import emit
-from .log import log_once, notify, write_log
+from .log import log_once, write_log
 
 S = ParcelStatus
 SOURCES = ("poll", "webhook", "manual")
@@ -360,6 +360,8 @@ def _poll_account(account: str, rows: list, size: int) -> None:
 		finally:
 			_log_notices(adapter, account)
 
+		# Health on Shipping Settings (story 14): the carrier answered.
+		frappe.db.set_value("Carrier Account", account, "last_poll_at", now_datetime(), update_modified=False)
 		by_number = defaultdict(list)
 		for event in events:
 			by_number[getattr(event, "tracking_number", None)].append(event)
@@ -381,13 +383,13 @@ def _ingest_one(row, events, source: str) -> list[ParcelStatus]:
 
 
 def _auth_failed(account: str, exc: CarrierAuthError) -> None:
-	if log_once("tracking_auth", account, error=exc, carrier_account=account):
-		notify(
-			_("Carrier Account {0}: the carrier rejected the credentials, tracking stopped").format(account),
-			role=frappe.db.get_single_value("Shipping Settings", "notify_role"),
-			doctype="Carrier Account",
-			name=account,
-		)
+	log_once("tracking_auth", account, error=exc, carrier_account=account)
+	monitoring.alert(
+		"auth_error",
+		_("Carrier Account {0}: the carrier rejected the credentials, tracking stopped").format(account),
+		doctype="Carrier Account",
+		name=account,
+	)
 
 
 def _log_notices(adapter, account: str) -> None:

@@ -107,6 +107,7 @@ class TrackingTestCase(LabelTestCase):
 		frappe.cache.delete_keys("si_track_refresh::")
 		frappe.cache.delete_keys("si_log_once::tracking")
 		frappe.cache.delete_keys("si_log_once::test_notice")
+		frappe.cache.delete_keys("si_alert::")
 		TRACK.reset()
 
 	def labelled(self, account="fake_tracking", *, count=1) -> str:

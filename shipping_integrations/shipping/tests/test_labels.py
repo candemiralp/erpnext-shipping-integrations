@@ -173,6 +173,7 @@ class LabelTestCase(RequestTestCase):
 			for code in ("fake_labels", "fake_reserving", "fake_blind", "external")
 		}
 		frappe.cache.delete(frappe.cache.make_key(f"si_log_once::label_auth::{self.accounts['fake_labels']}"))
+		frappe.cache.delete_keys("si_alert::")
 		frappe.clear_messages()
 
 	def submitted(self, carrier="fake_labels", **overrides) -> str:
@@ -377,8 +378,27 @@ class TestFailures(LabelTestCase):
 		self.assert_status(first, S.FAILED)
 		self.assertIn("rejected the credentials", self.get(first).si_label_error)
 		self.assertIsNone(self.get(first).si_label_next_attempt_at)
-		self.assertEqual(self.notifications(first), 1)
-		self.assertEqual(self.notifications(second), 0)  # logged once per account per 6h
+		# One alert about the account (desk + email); the second is held back for an hour.
+		self.assertEqual(self.notifications(self.accounts["fake_labels"]), 1)
+		self.assertEqual(self.notifications(first) + self.notifications(second), 0)
+		self.assertEqual(
+			frappe.db.count("Shipping Log", {"operation": "label_auth", "reference_name": second}), 0
+		)  # logged once per account per 6h
+
+	def test_entering_unknown_alerts_by_email(self):
+		SCRIPT.create = [CarrierServerError("500")]
+		name = self.submitted()
+		labels.process_labels(name)
+
+		self.assert_status(name, S.UNKNOWN)
+		self.assertEqual(self.notifications(name), 1)
+		self.assertEqual(
+			frappe.db.count("Email Queue", {"reference_doctype": "Shipment", "reference_name": name}), 1
+		)
+		labels.resolve_unknown(name)  # staying UNKNOWN while resolving isn't a new alert
+		self.assertEqual(
+			frappe.db.count("Email Queue", {"reference_doctype": "Shipment", "reference_name": name}), 1
+		)
 
 	def test_capability_error_fails(self):
 		name = self.submitted("external")  # the External carrier never creates labels
@@ -599,7 +619,8 @@ class TestUnknown(LabelTestCase):
 		self.assertEqual(doc.si_label_status, "UNKNOWN")
 		self.assertIn(f"Check the carrier portal for reference {name}", doc.si_label_error)
 		self.assertIsNone(doc.si_label_next_attempt_at)
-		self.assertEqual(self.notifications(name), 1)
+		# The alert on entering UNKNOWN (story 14), then "check the carrier portal".
+		self.assertEqual(self.notifications(name), 2)
 		self.assertEqual(len(SCRIPT.requests), 1)
 
 		self.enqueue.reset_mock()

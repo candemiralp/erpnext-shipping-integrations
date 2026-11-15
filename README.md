@@ -267,7 +267,7 @@ ERPNext must already be on the bench.
   successful non-GET call, and with **Debug Logging** also every successful GET. Request and
   response are redacted (credentials, tokens and keys become `***`), label bytes are
   replaced with `<binary N bytes>`, and bodies are cut at 64 KB. Rows older than **Log
-  Retention (Days)** (default 90) are deleted daily. A Shipping Manager can also delete rows by
+  Retention (Days)** (default 90) are deleted daily (see *Retention*). A Shipping Manager can also delete rows by
   hand (e.g. sandbox test noise); a deleted row is gone for good, so keep failures you still need.
 
 - **Shipment** (Shipping User and Manager). A collapsible **Shipping Integrations** section adds
@@ -301,11 +301,11 @@ ERPNext must already be on the bench.
       status is Booked.
     - **FAILED**: the reason is in **Label Problem** and in the comments.
       - A data problem: fix the Shipment or address, then Create label again.
-      - Rejected credentials: a Shipping Manager fixes the Carrier Account (the notify role is
-        alerted).
+      - Rejected credentials: a Shipping Manager fixes the Carrier Account (the notify role gets an
+        immediate alert, see *Monitoring*).
       - A **temporary** problem: retried automatically, after attempt × 10 minutes, up to 5 attempts.
     - **UNKNOWN**: the carrier may or may not have made the label (timeout, gateway error, the job
-      stopped). Nothing is sent again blindly. The app checks with the carrier: by our reference
+      stopped). Entering UNKNOWN sends the notify role an immediate alert (see *Monitoring*). Nothing is sent again blindly. The app checks with the carrier: by our reference
       where the carrier supports that, or by re-sending the same reserved tracking numbers. **Resolve**
       runs the check now; otherwise it runs 10 minutes later, then hourly. When the carrier can't
       be asked, the Shipment says so ("check the carrier portal for reference …"), the notify role
@@ -463,7 +463,7 @@ ERPNext must already be on the bench.
     same. The print count goes up and a comment records who and when. Voided labels can't be
     reprinted. When the stored file is missing, it says so and notifies the Shipping Managers; don't
     request a new label then, because that creates a new barcode.
-  - Voided label files stay until the retention cleanup (story 14), for the audit.
+  - Voided label files stay until the retention cleanup (see *Retention*), for the audit.
 - **Returns** (story 12, Shipping User and Manager). A return is its own Shipment (**Is Return**,
   **Return Against** the original, **Return Mode**), picked up at the customer and delivered to the
   Carrier Account's **Return Address**. Its label, parcels, tracking and printing work like any Shipment's.
@@ -525,7 +525,7 @@ ERPNext must already be on the bench.
     The first poll is scheduled when the label is created. A failed poll is retried after 30 minutes ×
     the number of failures, at most 4 hours (the parcel's **Poll Attempts**). When the carrier rejects
     the credentials, that account stops for the run, the failure is logged once per 6 hours, and the
-    notify role gets a notification.
+    notify role gets an immediate alert (see *Monitoring*).
   - **What you see.**
     - The parcel's **Status**, **Status Detail**, **Last Event At** and **Delivered At**, and the
       Shipment's **Parcel Status** (its least advanced parcel; any EXCEPTION wins).
@@ -548,15 +548,76 @@ ERPNext must already be on the bench.
     one itself, for `return_label_created` (the return email).
   - One **Shipping Event Delivery** per handler: Pending → Done, or Failed (with **Last Error**) and
     retried after 1 min, 5 min, 30 min, 2 h, then every 6 h. After 8 failed attempts it is **Dead**: the
-    notify role gets a notification (at most once per handler per 6 hours), and failures are logged as
+    notify role gets an immediate alert (see *Monitoring*), and failures are logged as
     `event_handler` in the Shipping Log (once per handler per 6 hours). A handler that asked to be
     called later stays Pending with a **Next Attempt At**.
   - On a delivery: **Retry** (Failed or Dead: delivers again now, with a fresh set of attempts) and
     **Mark done** (asks for a reason, kept as a comment; use it when the consumer was handled another
     way).
   - A sweep every 5 minutes retries due deliveries and picks up events whose job was lost.
-  - Housekeeping (daily): Dispatched events older than 90 days whose deliveries are all Done are
-    deleted. Events with a Dead delivery are kept until handled.
+  - Housekeeping (daily, part of *Retention*): Dispatched events older than 90 days whose deliveries are
+    all Done are deleted. Events with a Dead delivery are kept until handled.
+- **Monitoring** (story 14). Problems reach the users of the **Notify Role** (Shipping Settings, default
+  Shipping Manager) without anyone opening the logs.
+  - **Workspace "Shipping"** in the sidebar (Shipping User and Manager). Number cards, each opening the
+    filtered list:
+    - Shipments with label **FAILED** or **UNKNOWN**;
+    - labelled outbound parcels **not printed** for more than 24 hours (still CREATED / PRE_ANNOUNCED);
+    - parcels **stalled** (no news for 72 h while moving) or in **EXCEPTION**;
+    - event deliveries **Failed** or **Dead**;
+    - Shipping Log **failures** in the last 24 hours.
+
+    Users see only the cards of DocTypes they can read: a Shipping User sees the first three. Shortcuts:
+    Delivery Notes to Ship, Shipments, Parcels, Print Runs, Carrier Accounts, Settings, Logs, Events,
+    Event Deliveries.
+  - **Daily digest** at 08:15 (system time zone), by email, only when there is something to report: the
+    counts above, up to 20 links per list (and a link to all), and the Carrier Accounts whose credentials
+    were rejected in the last 24 hours. It contains document names, statuses and operations only, never
+    addresses, names or carrier messages.
+  - **Immediate alerts** (a desk notification and an email) when a carrier rejects an account's
+    credentials, an outbox delivery goes **Dead**, or a Shipment enters label status **UNKNOWN**. At most
+    one per kind per hour; the cards and the next digest show the ones held back.
+  - Emails need an outgoing **Email Account**. Without one the desk notification still arrives and the
+    failure is logged (`alert_email`).
+  - **Health** (Shipping Settings, read-only): per Carrier Account the last successful poll (also on the
+    account as **Last Successful Poll**), the last webhook ("Not available" until the carrier has
+    webhooks, story 10) and the last label created.
+- **Retention** (story 14; daily, only while Enabled is on). Follow your privacy policy when setting the
+  days.
+  - Label and return-code **files** of parcels whose Shipment is final (DELIVERED, RETURNED_TO_SENDER,
+    CANCELLED) for more than **Label Retention (Days)** (default 90, counted from delivery, else the last
+    event, else the label). The parcel, its tracking number and its events stay; a reprint is no longer
+    possible.
+  - Files of **in-the-box return labels** that were never used (still CREATED / PRE_ANNOUNCED) and have
+    expired.
+  - Merged PDFs of print runs **Printed** more than Label Retention (Days) ago.
+  - Shipping Log rows older than **Log Retention (Days)** and dispatched outbox events (see *Event
+    outbox*).
+  - Each run writes one Shipping Log row `retention` with the counts only. Address data on the Shipment
+    is ERPNext's own record and isn't touched.
+- **Smoke test** (story 14; Sandbox Carrier Accounts only, it refuses Production):
+
+  ```bash
+  bench --site <site> execute shipping_integrations.shipping.smoke.run --kwargs "{'account': 'PostNL Sandbox'}"
+  ```
+
+  It checks authentication, outbound labels to NL, BE and DE, a 2-parcel label, a return label from every
+  country the account has a RETURN product for, a tracking fetch, and (when the carrier has webhooks) the
+  webhook signature. Each step prints PASS, FAIL or SKIP. It calls the adapter directly, so it creates no
+  Shipment or parcel (the calls are in the Shipping Log as usual), and it saves the PDFs to a temporary
+  folder (printed at the end) for a test print.
+- **Backups and restored copies.** A restored copy must never poll, label or receive webhooks for
+  production. Right after restoring, before its scheduler runs:
+
+  ```bash
+  bench --site <copy> execute shipping_integrations.install.prepare_restored_copy
+  ```
+
+  It turns **Enabled** off, disables Production Carrier Accounts, replaces every webhook secret and drops
+  cached carrier tokens. See `docs/go-live.md`.
+- **Uninstalling** removes the DocTypes, the workspace, the number cards and the `si_` custom fields (they
+  belong to the app's module), and the shipping roles' rules on Shipment. Shipments keep their core
+  fields.
 - **Thermal printer (VEVOR) operator notes.**
   - Driver paper size **100x150 mm (4x6")**, scale **100% / actual size** (never "fit to page"),
     browser margins **none**, headers and footers **off**.

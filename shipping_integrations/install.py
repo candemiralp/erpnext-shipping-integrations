@@ -3,10 +3,16 @@ from frappe import _
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.permissions import setup_custom_perms
 from frappe.query_builder import DocType
+from frappe.utils import cint
+from frappe.utils.password import get_decrypted_password, set_encrypted_password
 
 from shipping_integrations.setup.custom_fields import CUSTOM_FIELDS
+from shipping_integrations.shipping.core.errors import CarrierTransientError
+from shipping_integrations.shipping.http.auth import token_cache_key
+from shipping_integrations.shipping.services.accounts import RedisTokenCache
 
 ROLES = ("Shipping User", "Shipping Manager")
+MODULE = "Shipping"  # custom fields carry it, so uninstalling the app removes them
 
 # Shipment permissions of the shipping roles (Custom DocPerm on the core DocType). Amend stays
 # off; see docs/decisions.md (ADR-006).
@@ -15,6 +21,18 @@ SHIPMENT_PERMISSIONS = {
 	"Shipping User": _SHIPMENT_USER,
 	"Shipping Manager": (*_SHIPMENT_USER, "cancel", "delete", "export"),
 }
+
+# Number cards of the Shipping workspace (story 14): type Custom, counted by services/monitoring.py.
+# Created here because this Frappe build doesn't sync number_card folders; `document_type` makes
+# Frappe show a card only to users who can read that DocType.
+_MONITORING = "shipping_integrations.shipping.services.monitoring"
+NUMBER_CARDS = (
+	("Shipping Label Problems", "card_label_problems", "Shipment", "#e24c4c"),
+	("Shipping Unprinted Labels", "card_unprinted", "Shipping Parcel", "#ecad4b"),
+	("Shipping Tracking Problems", "card_tracking_problems", "Shipping Parcel", "#ecad4b"),
+	("Shipping Delivery Problems", "card_delivery_problems", "Shipping Event Delivery", "#e24c4c"),
+	("Shipping Log Failures", "card_log_failures", "Shipping Log", "#7575ff"),
+)
 
 # Apps that write the same core Shipment fields (carrier, AWB, tracking) as this app.
 CONFLICTING_APPS = ("erpnext_shipping",)
@@ -46,6 +64,7 @@ def after_install():
 	ensure_custom_fields()
 	ensure_permissions()
 	ensure_return_email_template()
+	ensure_number_cards()
 
 
 def after_migrate():
@@ -54,6 +73,7 @@ def after_migrate():
 	ensure_custom_fields()
 	ensure_permissions()
 	ensure_return_email_template()
+	ensure_number_cards()
 
 
 def check_conflicting_apps():
@@ -78,7 +98,8 @@ def ensure_roles():
 
 
 def ensure_custom_fields():
-	create_custom_fields(CUSTOM_FIELDS, update=True)
+	fields = {doctype: [{**df, "module": MODULE} for df in dfs] for doctype, dfs in CUSTOM_FIELDS.items()}
+	create_custom_fields(fields, update=True)
 
 
 def ensure_permissions():
@@ -99,6 +120,30 @@ def ensure_permissions():
 			}
 		).insert(ignore_permissions=True)
 	frappe.clear_cache(doctype="Shipment")
+
+
+def ensure_number_cards():
+	"""Create the workspace's number cards, or bring them back to these values."""
+	for label, method, doctype, color in NUMBER_CARDS:
+		values = {
+			"label": label,
+			"type": "Custom",
+			"method": f"{_MONITORING}.{method}",
+			"document_type": doctype,
+			"color": color,
+			"is_public": 1,
+			"is_standard": 0,  # standard cards are exported to files in developer mode
+			"module": MODULE,
+		}
+		if frappe.db.exists("Number Card", label):
+			doc = frappe.get_doc("Number Card", label)
+			if any(doc.get(field) != value for field, value in values.items()):
+				doc.update(values)
+				doc.save(ignore_permissions=True)
+		else:
+			frappe.get_doc({"doctype": "Number Card", "name": label, **values}).insert(
+				ignore_permissions=True
+			)
 
 
 def ensure_return_email_template():
@@ -122,3 +167,35 @@ def ensure_return_email_template():
 	).run()
 	if saved and not frappe.db.get_single_value("Shipping Settings", "return_email_template"):
 		frappe.db.set_single_value("Shipping Settings", "return_email_template", RETURN_EMAIL_TEMPLATE)
+
+
+def before_uninstall():
+	"""Remove what Frappe's uninstall doesn't: the shipping roles' rules on core Shipment. The custom
+	fields go with the module (ensure_custom_fields), the DocTypes, workspace and cards too."""
+	frappe.db.delete("Custom DocPerm", {"parent": "Shipment", "role": ("in", ROLES)})
+	frappe.clear_cache(doctype="Shipment")
+
+
+def prepare_restored_copy():
+	"""Run on a site restored from a backup, before its scheduler runs (docs/go-live.md):
+	`bench --site <copy> execute shipping_integrations.install.prepare_restored_copy`.
+
+	A copy must never poll, label or receive webhooks for production: the integration is switched
+	off, Production Carrier Accounts are disabled, every webhook secret is replaced and the cached
+	carrier tokens are dropped."""
+	frappe.db.set_single_value("Shipping Settings", "enabled", 0)
+	summary = {"disabled": [], "webhook_secrets_rotated": []}
+	for row in frappe.get_all("Carrier Account", fields=["name", "environment", "enabled", "client_id"]):
+		if row.environment == "Production" and cint(row.enabled):
+			frappe.db.set_value("Carrier Account", row.name, "enabled", 0)
+			summary["disabled"].append(row.name)
+		if get_decrypted_password("Carrier Account", row.name, "webhook_secret", raise_exception=False):
+			set_encrypted_password(
+				"Carrier Account", row.name, frappe.generate_hash(length=32), "webhook_secret"
+			)
+			summary["webhook_secrets_rotated"].append(row.name)
+		try:
+			RedisTokenCache(token_cache_key(row.name, row.client_id or "")).delete()
+		except CarrierTransientError:  # the copy's Redis isn't up: its token cache is empty anyway
+			summary.setdefault("token_cache_not_cleared", []).append(row.name)
+	return summary

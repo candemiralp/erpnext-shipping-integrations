@@ -1,7 +1,8 @@
 """`CarrierHttpClient`: the one way adapters talk HTTP (pure; the session is injected).
 
 It maps status codes to the error taxonomy (overview §3.1), retries only what is safe,
-refreshes auth once on 401, and reports every call, redacted, to `on_call`.
+refreshes auth once on 401, waits for the account's rate limit (`throttle`), and reports every
+call, redacted, to `on_call`.
 """
 
 import email.utils
@@ -128,7 +129,16 @@ class CarrierHttpClient:
 		while True:
 			call.attempts += 1
 			if self.throttle:
-				self.throttle()
+				try:
+					self.throttle()
+				except CarrierRateLimitError as exc:
+					# Our own limit refused before anything was sent: even a label call can wait.
+					if retries >= MAX_RETRIES:
+						raise
+					wait = exc.retry_after if exc.retry_after is not None else self._backoff(retries)
+					self.sleep(min(wait, MAX_RETRY_AFTER))
+					retries += 1
+					continue
 			call.headers = {"Accept": accept or "application/json", **(headers or {})}
 			if self.auth:
 				auth_headers = self.auth.headers()
