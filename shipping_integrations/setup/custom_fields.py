@@ -58,9 +58,19 @@ CUSTOM_FIELDS = {
 			"insert_after": "si_is_return",
 		},
 		{
+			"fieldname": "si_return_mode",
+			"fieldtype": "Select",
+			"label": "Return Mode",
+			"options": "\nOn request\nIn the box",
+			"read_only": 1,
+			"no_copy": 1,
+			"depends_on": "si_is_return",
+			"insert_after": "si_return_against",
+		},
+		{
 			"fieldname": "si_column_break",
 			"fieldtype": "Column Break",
-			"insert_after": "si_return_against",
+			"insert_after": "si_return_mode",
 		},
 		{
 			"fieldname": "si_label_status",

@@ -83,7 +83,8 @@ def emit(type: str, shipment: str, parcel: str | None = None, extra: dict | None
 	)
 	delivery_notes = frappe.get_all(
 		"Shipment Delivery Note",
-		filters={"parent": shipment, "parenttype": "Shipment"},
+		# A return has none of its own: its original's tell consumers which order comes back.
+		filters={"parent": ship.si_return_against or shipment, "parenttype": "Shipment"},
 		pluck="delivery_note",
 		order_by="idx asc",
 	)

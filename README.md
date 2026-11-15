@@ -71,6 +71,8 @@ A handler receives one argument, `event: dict`, **schema version 1**:
   canonical status (the Shipment's for `label_failed`).
 - The payload has no addresses or names, only references, tracking data and status. Look up what you
   need with your own permissions.
+- For a return (`is_return: true`), `return_against` is the original Shipment and
+  `references.delivery_notes` are the **original's** Delivery Notes (a return has none of its own).
 - **Versioning.** Fields may be added within schema 1 (such as `will_retry` and `reason`). Removing or
   renaming a field needs schema 2.
 
@@ -123,6 +125,41 @@ labels.register_external_label(
 - `register_external_label` needs a submitted Shipment whose label status is NOT_REQUESTED or
   FAILED, and exactly one tracking number per parcel. It runs in the caller's transaction.
   Registering the same numbers again does nothing.
+
+#### Returns API (for other apps)
+
+`shipping_integrations.shipping.services.returns` (story 12, ADR-017). A return is a Shipment in the
+other direction: picked up at the customer, delivered to the Carrier Account's return address. Its
+label, tracking, events and printing work like an outbound Shipment's.
+
+```python
+from shipping_integrations.shipping.services import returns
+
+name = returns.create_return(
+    "SHIPMENT-00012",      # submitted, LABELLED, not a return itself; needs write permission on it
+    parcels=None,          # default: one parcel with the original's first parcel weight
+    reason="Wrong size",   # optional, kept as a comment on both Shipments
+)
+
+# No return product for the customer's country (create_return raises CapabilityError):
+name = returns.register_customer_return(
+    "SHIPMENT-00012",
+    carrier_code="dhl",                 # the carrier the customer used
+    tracking_numbers=["JJD000123456"],  # one per parcel
+    reason="Broken",
+)
+```
+
+- `create_return` submits the return Shipment and requests its label (`labels.request_labels`). It
+  returns the return Shipment's name.
+- Idempotent: while the original has an open return (submitted, label not voided), that return is
+  returned instead of a second one, and its label is requested again if it isn't labelled yet. Void the
+  return's label to allow a new return.
+- `CapabilityError("No return product for <country> on this account. Ask the customer to ship it and
+  register their tracking number")` when the account has no return product for the customer's country
+  (PostNL: DE). Nothing is created; use `register_customer_return`.
+- `register_customer_return` creates the return without a Carrier Account (no carrier label) and
+  registers the customer's tracking number (`labels.register_external_label`).
 
 #### Registering a carrier adapter
 
@@ -182,7 +219,9 @@ ERPNext must already be on the bench.
     **Environment** (Sandbox by default). New accounts are **disabled** until you enable them.
   - Fill the credentials the carrier requires; the form marks them as required, and saving
     fails with the full list of what's missing. Secrets are stored encrypted (Password fields).
-  - **Sender Address** must be an address of the company; **Return Address** defaults to it.
+  - **Sender Address** must be an address of the company; **Return Address** defaults to it and must
+    be the company's too (returns are delivered there).
+  - **Return Mode**: `None` (default), `On request`, or `In the box` (see *Returns*).
   - **Products** map (direction, country, service level) to the carrier's product code.
   - Only one enabled Production account per carrier and company, unless **Allow Multiple
     Production Accounts** is set.
@@ -298,6 +337,25 @@ ERPNext must already be on the bench.
       Whether unused labels are free is still to be confirmed with PostNL (ADR-013).
     - Each parcel gets a tracking URL on `jouw.postnl.nl`. Parcels to DE also get PostNL's **partner
       tracking number** (the last-mile carrier's), shown on the parcel.
+  - **Returns** go through PostNL's **Return v4** API (ADR-017), from customers in **NL and BE**, to a
+    return address in NL or BE. Return v4 has no international returns yet, so there is **no return
+    from DE**: the customer ships it and you register their tracking number.
+    - Add one row per customer country: **Direction** `RETURN`, the **customer's** country, service
+      level `STANDARD`, and one of these tokens:
+
+      | Token | Means |
+      |---|---|
+      | `return_label` | a label the customer prints at home (PostNL "Single label", `consumerPrint`) |
+      | `return_code` | a code the customer shows at a PostNL point, where the label is printed (`retailPrint`) |
+
+      With `return_code`, the parcel keeps the code (the barcode) and PostNL's code label (a 100 × 50 mm
+      PDF, **Return Code Label**). Per PostNL, share only the code with the customer, and no earlier than
+      10 minutes after creation (story 13). The parcel also gets the full A6 label.
+    - One parcel per return, up to 31.5 kg. The customer needs an **email and a mobile number** (contact
+      or address).
+    - The return is pre-announced when the label is made, and PostNL's return period (35 days) starts
+      then: **Return Expires On** on the parcel. Whether PostNL charges a return label when it's created or
+      only when scanned is still to be confirmed with PostNL (ADR-017).
   - **Tracking** uses PostNL's Shippingstatus **v2**, because there is no v4 status API yet (ADR-014).
     The same API key needs access to it. It makes one call per parcel and reads the full history. A
     parcel returned to the sender shows RETURNED_TO_SENDER, not DELIVERED. An unknown PostNL code is
@@ -377,6 +435,24 @@ ERPNext must already be on the bench.
     reprinted. When the stored file is missing, it says so and notifies the Shipping Managers; don't
     request a new label then, because that creates a new barcode.
   - Voided label files stay until the retention cleanup (story 14), for the audit.
+- **Returns** (story 12, Shipping User and Manager). A return is its own Shipment (**Is Return**,
+  **Return Against** the original, **Return Mode**), picked up at the customer and delivered to the
+  Carrier Account's **Return Address**. Its label, parcels, tracking and printing work like any Shipment's.
+  - **On request**: on a labelled Shipment, **Return → Create return** asks the weight and a reason, then
+    creates, submits and labels the return and opens it. Other apps call `create_return` (see *Returns
+    API*). A second request while a return is open opens the same return.
+  - **No return product** for the customer's country (PostNL: DE): the dialog says so and offers
+    **Register the customer's return**: enter the carrier and the tracking number the customer gives you.
+  - **In the box**: set the Carrier Account's **Return Mode** to `In the box`. After every outbound label a
+    follow-up job creates the return label, so it can go into the parcel. A failure there never touches the
+    outbound label: it is logged (`return_in_the_box`) and commented on the outbound Shipment, which then
+    shows **Return → Retry return label**. No return is made for a country without a return product (a
+    comment says so).
+  - **Print runs** put an in-the-box return label right after its outbound labels (**Include Return
+    Labels**). A job makes the return label, so print a moment after the outbound label is ready. If
+    the outbound label was printed first, print the return from its own Shipment (**Print labels**).
+    On-request returns are not added: they go to the customer (story 13).
+  - Return labels are private files, like outbound labels.
 - **Tracking** (story 09). Parcel status is kept up to date by polling the carrier. Webhooks follow in
   story 10.
   - **Switch it on**: Shipping Settings → **Tracking Enabled**. Each Carrier Account has its own

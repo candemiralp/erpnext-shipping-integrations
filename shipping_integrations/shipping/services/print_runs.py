@@ -311,7 +311,11 @@ def _with_returns(parcels: list[str], include: bool) -> list[str]:
 	)
 	returns = frappe.get_all(
 		"Shipment",
-		filters={"si_return_against": ("in", list(set(shipment_of.values()))), "docstatus": 1},
+		filters={
+			"si_return_against": ("in", list(set(shipment_of.values()))),
+			"si_return_mode": "In the box",  # on-request returns go to the customer (story 13)
+			"docstatus": 1,
+		},
 		fields=["name", "si_return_against"],
 	)
 	return_parcels: dict[str, list[str]] = {}

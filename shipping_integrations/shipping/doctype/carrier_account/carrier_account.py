@@ -66,22 +66,27 @@ class CarrierAccount(Document):
 			)
 
 	def _validate_addresses(self):
-		if self.sender_address and not frappe.db.exists(
-			"Dynamic Link",
-			{
-				"parenttype": "Address",
-				"parent": self.sender_address,
-				"link_doctype": "Company",
-				"link_name": self.company,
-			},
-		):
-			frappe.throw(
-				_("Sender Address {0} does not belong to company {1}").format(
-					frappe.bold(self.sender_address), frappe.bold(self.company)
-				)
-			)
 		if not self.return_address:
 			self.return_address = self.sender_address
+		# A return Shipment is delivered to the return address, which ERPNext requires to be the company's.
+		for label, address in (
+			(_("Sender Address"), self.sender_address),
+			(_("Return Address"), self.return_address),
+		):
+			if address and not frappe.db.exists(
+				"Dynamic Link",
+				{
+					"parenttype": "Address",
+					"parent": address,
+					"link_doctype": "Company",
+					"link_name": self.company,
+				},
+			):
+				frappe.throw(
+					_("{0} {1} does not belong to company {2}").format(
+						label, frappe.bold(address), frappe.bold(self.company)
+					)
+				)
 
 	def _validate_products(self):
 		seen = set()

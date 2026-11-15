@@ -1102,3 +1102,144 @@ visible when it fails. Stories 05, 08 and 09 already called a no-op `emit`.
 `label_created` events. A consumer installed later receives only events that are still Pending, not
 the history. The app references no consumer. The tests use an example handler module
 (`tests/fake_consumer.py`) registered through patched hooks.
+
+---
+
+## ADR-017: Return shipments and PostNL Return v4 (story 12, 2026-11-15)
+
+**Context.** Story 12 adds return labels for parcels coming back from NL, BE or DE: on request, or "in the
+box" with the outbound parcel. A return is a Shipment in the other direction, so the label workflow,
+tracking, print runs and events are reused. Before coding, the story asks five questions about PostNL
+Return v4. Sources: the portal bundle `2026-04-11-portal.zip` (same sha256 as in `SOURCES.md`), the live
+sandbox swagger, and calls to the sandbox with the dev account (2026-11-15). Files are in
+`docs/carriers/postnl/` (`return-v4*.md`, `return-v4.json`, `products-return-nl-be.md`).
+
+**Findings.**
+1. **Products and routes.** Return v4 is one call, `POST /shipment/delivery/v4/return/generate`, with the
+   same `apikey` header. It creates the label and pre-announces the return together.
+   - Routes: NL→NL, NL→BE, BE→BE, BE→NL (to a business reply number: NL only). In a return the consumer
+     is the `sender` and the company is the `receiver`.
+   - **No DE.** "International returns are not yet available in the Return v4 API". The sandbox answers a DE
+     sender with a 400: "Provided services can not be mapped to a Product".
+   - One parcel per return: "Multicollo shipments are unavailable. Each return label is valid for one
+     parcel only".
+   - Required: `receiver.address.companyName`, and the sender's `contact.lastName`, `email` and
+     `mobileNumber`.
+   - Which return products are on *our* contract is set per account in the product map (as in ADR-008),
+     not in code. The dev sandbox account accepted both forms for NL and BE.
+2. **Delivery forms**, through `labelSettings.printMethod`:
+   - `consumerPrint` ("Single label") returns one PDF with `labelType: "Label"`. In the sandbox it is A6,
+     297.64 × 419.53 pt, marked RETOURLABEL.
+   - `retailPrint` ("Return with digital barcode", formerly Smart Return) returns the same A6 `Label`,
+     plus a `PrintcodeLabel`: a 100 × 50 mm PDF (283.46 × 141.73 pt) whose only content is the barcode,
+     e.g. `3SQHLZ633900070`. The customer shows this code at a PostNL point, where the label is printed.
+     PostNL says to share only the code, and no earlier than 10 minutes after the call.
+   - Neither response has an expiry date, a `traceId` or warnings. `outputType` is `"PDF"` in upper case.
+   - **Spec conflict.** The swagger's `printMethod` description says "from BE only consumerPrint, from NL
+     only retailPrint". The products page offers both everywhere, and the sandbox accepted all four
+     combinations. We follow the products page and the sandbox. Production may restrict this per contract.
+3. **Label in the box** is not part of Return v4. It is an option on the outbound Shipment v4 call:
+   `returnOptions.returnBarcode` (from Barcode v4) plus `returnOptions.returnAddress`. The return barcode
+   is linked to the outbound barcode, and the return period starts at delivery.
+   - It would give a separate return tracking number. But the sandbox's labelconfirm rejects the field:
+     "$.returnOptions, property is unknown or the value is invalid".
+   - It would also tie the return to the outbound call, so a bad return address would fail the outbound
+     label.
+   - **The user chose the two-call approach**, which the story also asks for: the outbound label, then a
+     follow-up job that creates a Return v4 label.
+4. **Billing**: the docs don't say whether a return label is charged when it's created or when it's first
+   scanned. To be confirmed with PostNL (overview §6.2, like ADR-013's question about unused outbound
+   labels). This matters for in-the-box: every outbound parcel gets a return label.
+5. **Expiry.**
+   - Return v4: `returnOptions.domestic.returnPeriod`, counted from the pre-announcement (the call). The
+     swagger allows "20" or "35"; the products page says 35 days standard and 100 on request.
+   - Label in the box would count from delivery.
+   - We send 35 and store `today + 35 days` (Amsterdam date) as the parcel's `return_expires_on`.
+
+**Sandbox check (2026-11-15).** Seven calls on the dev account: NL and BE × consumerPrint/retailPrint (all
+200), DE (400), one barcode from Barcode v4 sent twice (200 both times, same barcode), and labelconfirm
+with `returnOptions` (400). So re-sending a reserved barcode is safe for returns. The responses were
+stored outside the repo; the fixtures `return_*.json` copy their shape with the test values (`DEVC`
+barcodes, tiny PDFs).
+
+**Decision.**
+- **Model.** A return is a Shipment with `si_is_return = 1`, `si_return_against` = the original, and
+  `si_return_mode` (new Select: `On request` / `In the box`, blank on outbound Shipments).
+  - Pickup side: the customer (the original's delivery party, address and contact).
+  - Delivery side: the Company, at the account's `return_address` (falling back to `sender_address`).
+  - `build_request` now reads a return's customer from the **pickup** fields; ADR-006 read it from the
+    delivery fields.
+  - Carrier Account gains `return_mode_default` (`None` (default) / `On request` / `In the box`). Its
+    `return_address` must now belong to the company, because ERPNext refuses a Shipment whose delivery
+    address isn't the delivery party's.
+  - Shipping Parcel gains `return_code_file`, PostNL's PrintcodeLabel, stored as a private file. Story 13
+    needs it to send the code, and PostNL can't give it again.
+  - `ParcelLabel` gains the optional `return_code_label` (bytes).
+- **PostNL** (`carriers/postnl/returns.py`).
+  - Capabilities: `directions = {OUTBOUND, RETURN}`, `return_in_box = True` (a Return v4 label printed
+    with the outbound one).
+  - RETURN product-map rows are keyed on the **customer's (origin) country**. Tokens: `return_label`
+    (consumerPrint) and `return_code` (retailPrint), for NL and BE. Outbound tokens are refused on RETURN
+    rows and the other way round.
+  - `available_services(direction=RETURN)`: origin in {NL, BE}, destination in {NL, BE}.
+  - `validate` for returns: one parcel, at most 31.5 kg, the sender's email and mobile, the receiver's
+    company, and PostNL's field lengths.
+  - Barcodes are reserved first, as for outbound. Return v4 is called with `idempotent=False` and 60 s.
+  - The response must have exactly one item, with the reserved barcode. `return_code` = the barcode and
+    `return_code_label` = the PrintcodeLabel, for retailPrint only.
+- **Service** (`services/returns.py`). Public API: `create_return(original, *, parcels=None, reason=None)`,
+  plus a keyword `mode` (default `On request`).
+  - Needs write permission on the original. The original must be submitted, LABELLED and not a return.
+  - Idempotent: an open return (submitted, label not VOIDED) is returned; if it's NOT_REQUESTED or FAILED,
+    its label is requested again.
+  - No return product for the customer's country → `CapabilityError` with the story's exact text. The
+    country is given as its ISO code.
+  - Default parcel: one, with the original's first parcel weight and dimensions.
+  - Value of goods, contents and the account are copied, the service is STANDARD, and the pickup date is
+    today.
+  - Inserted and submitted (`before_submit` runs the label checks), the reason is commented on both
+    Shipments, then `request_labels`.
+- **Fallback** `register_customer_return(original, *, carrier_code, tracking_numbers, parcels, reason)`.
+  - Creates the return **without a Carrier Account**, so `before_submit` skips the carrier check and no
+    label is requested.
+  - Then `register_external_label`. Refused while a return with a carrier label is open.
+- **In the box.**
+  - When an outbound Shipment becomes LABELLED, `labels._persist` calls
+    `returns.queue_in_the_box_return`. It queues `create_in_the_box_return` (job id `si_return::<name>`,
+    deduplicated, after commit) when:
+    - the account's `return_mode_default` is `In the box`;
+    - the adapter has `return_in_box`;
+    - the account has a return product for the customer's country.
+  - Otherwise it comments why (e.g. DE), and the outbound label is unaffected.
+  - The job runs `create_return` without the user permission check, inside a savepoint. On failure it
+    rolls back to the savepoint, writes a Shipping Log row (`return_in_the_box`) and comments on the
+    outbound Shipment. The outbound `si_label_status` never changes.
+  - A failure in the return's own label job is commented on the original too.
+  - **Retry return label** (outbound form) appears while the mode is In the box and no return is
+    REQUESTED/LABELLED/UNKNOWN. It calls `create_return`, which requests a failed return's label again
+    instead of creating a second return.
+- **Events.** `_persist` emits `return_label_created` instead of `label_created` for a return. For a return,
+  the payload's `delivery_notes` are the original's (a return has no Delivery Notes of its own, and
+  consumers need them to find the order).
+- **Print runs** (ADR-011) add only returns with `si_return_mode = In the box` after their outbound labels.
+  On-request returns go to the customer (story 13).
+- **Desk.** On a labelled outbound Shipment, Return → **Create return** opens a dialog for the weight and
+  a reason. When there is no return product, the dialog offers **Register the customer's return** (carrier
+  code and tracking number).
+  - The whitelisted actions need a Shipping role, create permission on Shipment, and write permission on
+    the original.
+  - The return address is rendered without a read check, because Shipping Users can't read the account's
+    address.
+
+**Consequences.**
+- Overview §6.2 (return labels from BE/DE and their billing) is answered for routes (NL and BE yes, DE no)
+  but still open for billing.
+- Story 13 sends `return_code_file` (or the code) for `return_code` returns, never the full label, and
+  not before 10 minutes after creation. It sends the label PDF for `return_label` returns.
+- Story 13 maps return tracking. A delivered return parcel is a delivery to us; story 13 emits
+  `return_in_transit` and `return_delivered` for it.
+- With in-the-box on, every outbound parcel to NL/BE gets a pre-announced return label. Until the billing
+  is confirmed, keep it off in production.
+- Printing right after **Ship with carrier** may miss the return label, because a follow-up job makes it.
+  Once the outbound label is printed, runs no longer pick up its return. Print it from the return
+  Shipment (**Print labels**) instead.
