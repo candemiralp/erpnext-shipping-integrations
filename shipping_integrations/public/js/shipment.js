@@ -38,6 +38,7 @@ frappe.ui.form.on("Shipment", {
 		const status = frm.doc.si_label_status || "NOT_REQUESTED";
 		add_void_buttons(frm, status);
 		add_return_buttons(frm, status);
+		add_return_email_buttons(frm, status);
 		const call = (method, args = {}) =>
 			frappe
 				.xcall(`shipping_integrations.shipping.services.labels.${method}`, {
@@ -214,6 +215,92 @@ function register_return_dialog(frm, message, parcels, reason) {
 					reason,
 				})
 				.then((name) => frappe.set_route("Form", "Shipment", name));
+		},
+	});
+	dialog.show();
+}
+
+// --- Return label email (story 13)
+
+const RETURN_DELIVERY = "shipping_integrations.shipping.services.return_delivery";
+
+function add_return_email_buttons(frm, status) {
+	const shipping_role =
+		frappe.user.has_role("Shipping User") || frappe.user.has_role("Shipping Manager");
+	if (status !== "LABELLED" || !frm.doc.si_is_return || !shipping_role) {
+		return;
+	}
+	frappe
+		.xcall(`${RETURN_DELIVERY}.get_return_email_state`, { shipment: frm.doc.name })
+		.then((state) => {
+			if (state.problem) {
+				frm.dashboard.add_comment(frappe.utils.escape_html(state.problem), "yellow", true);
+				return;
+			}
+			const group = __("Return");
+			if (state.sent_at) {
+				frm.add_custom_button(
+					__("Resend return label"),
+					() => return_email_dialog(frm, state, true),
+					group
+				);
+			} else {
+				const label =
+					state.mode === "In the box" ? __("Send return label") : __("Retry email");
+				frm.add_custom_button(label, () => return_email_dialog(frm, state, false), group);
+			}
+		});
+}
+
+function return_email_dialog(frm, state, resend) {
+	const fields = [
+		{
+			fieldname: "to",
+			fieldtype: "Data",
+			options: "Email",
+			label: __("To"),
+			default: state.recipient,
+			reqd: 1,
+		},
+	];
+	if (resend) {
+		fields.unshift({
+			fieldtype: "HTML",
+			options: `<p>${frappe.utils.escape_html(
+				__("The return label was sent to {0} on {1}. Send it again?", [
+					state.sent_to,
+					frappe.datetime.str_to_user(state.sent_at),
+				])
+			)}</p>`,
+		});
+	}
+	const dialog = new frappe.ui.Dialog({
+		title: resend ? __("Resend return label") : __("Send return label"),
+		fields,
+		primary_action_label: resend ? __("Send again") : __("Send"),
+		primary_action({ to }) {
+			dialog.hide();
+			frappe
+				.xcall(`${RETURN_DELIVERY}.send_return_label_from_desk`, {
+					shipment: frm.doc.name,
+					to,
+					resend: resend ? 1 : 0,
+				})
+				.then((result) => {
+					if (result.ok) {
+						frappe.show_alert({
+							message: __("Return label sent to {0}", [result.recipient]),
+							indicator: "green",
+						});
+					} else {
+						frappe.msgprint({
+							title: __("Email not sent"),
+							message: frappe.utils.escape_html(result.message),
+							indicator: "red",
+						});
+					}
+					frm.reload_doc();
+				});
 		},
 	});
 	dialog.show();

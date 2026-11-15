@@ -4,7 +4,8 @@ knowing them.
 `emit` writes a Shipping Event in the caller's transaction: it exists if and only if the state change
 it reports was committed. After the commit, `dispatch` hands the payload to every handler that apps
 register in their hooks (`shipping_event_handlers`), each with its own Shipping Event Delivery:
-at-least-once, retried with backoff, Dead (and notified) after 8 attempts. Events of one parcel reach
+at-least-once, retried with backoff, Dead (and notified) after 8 attempts. A handler that can't act
+yet raises `DeliverLater(at)` and is called again then, without an attempt counted. Events of one parcel reach
 each handler in the order they were emitted. The sweep (every 5 minutes) retries due deliveries and
 catches events whose job was lost.
 
@@ -22,7 +23,7 @@ from frappe import _
 from frappe.query_builder import DocType
 from frappe.utils import add_days, add_to_date, cint, escape_html, get_system_timezone, now_datetime
 
-from ..core.events import EVENT_TYPES, build_payload, handlers_for, retry_delay
+from ..core.events import EVENT_TYPES, DeliverLater, build_payload, handlers_for, retry_delay
 from ..http.redaction import truncate
 from .log import log_once, notify, write_log
 
@@ -193,8 +194,8 @@ def _deliver(name: str, event, current: list[str]) -> str:
 	if row.status not in UNFINISHED:
 		_commit()  # releases the row lock
 		return row.status
-	if row.status == "Failed" and row.next_attempt_at and row.next_attempt_at > now_datetime():
-		_commit()
+	if row.next_attempt_at and row.next_attempt_at > now_datetime():
+		_commit()  # a Failed delivery's backoff, or a handler's DeliverLater
 		return row.status
 	if row.handler not in current:
 		# The consumer was uninstalled (or renamed its handler): never import a path only the DB has.
@@ -205,6 +206,11 @@ def _deliver(name: str, event, current: list[str]) -> str:
 	frappe.db.savepoint(_SAVEPOINT)
 	try:
 		frappe.get_attr(row.handler)(json.loads(event.payload))
+	except DeliverLater as exc:  # not yet: no attempt counted, nothing logged
+		frappe.db.rollback(save_point=_SAVEPOINT)
+		_update(name, status="Pending", next_attempt_at=exc.at)
+		_commit()
+		return "Pending"
 	except Exception as exc:  # the handler asks to be retried later; isolated from the others
 		try:
 			frappe.db.rollback(save_point=_SAVEPOINT)

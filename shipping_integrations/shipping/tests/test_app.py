@@ -12,7 +12,15 @@ class TestAppSmoke(FrappeTestCase):
 		self.assertEqual(frappe.get_hooks("required_apps", app_name=APP), ["erpnext"])
 
 	def test_extension_hooks_are_registered(self):
-		self.assertEqual(frappe.get_hooks("shipping_event_handlers", app_name=APP), {})
+		# The app's own return email handler (story 13).
+		self.assertEqual(
+			frappe.get_hooks("shipping_event_handlers", app_name=APP),
+			{
+				"return_label_created": [
+					"shipping_integrations.shipping.services.return_delivery.on_return_label_created"
+				]
+			},
+		)
 		self.assertEqual(
 			frappe.get_hooks("shipping_carriers", app_name=APP),
 			{

@@ -1243,3 +1243,114 @@ barcodes, tiny PDFs).
 - Printing right after **Ship with carrier** may miss the return label, because a follow-up job makes it.
   Once the outbound label is printed, runs no longer pick up its return. Print it from the return
   Shipment (**Print labels**) instead.
+
+---
+
+## ADR-018: Return label delivery and inbound return tracking (story 13, 2026-11-15)
+
+**Context.** Story 13 emails the customer the return label (or return code) exactly once, automatically
+for on-request returns through an internal outbox handler, and tracks return parcels until they arrive,
+emitting `return_in_transit` and `return_delivered` instead of the outbound types. Before coding, it asks
+to verify PostNL's return-specific tracking codes. The email side was checked against Frappe 15.126.1.
+
+**Findings.**
+1. **PostNL return codes** (`shippingstatus-v2-tt-status-codes.md`; same bundle and sha256 as in `SOURCES.md`):
+   - `A10` "Sender has generated return label" (status 1), `X81` "Return shipment received in country of
+     destination" (status 1), `X20`/`X21` "Return shipment received in distribution centre (abroad)"
+     (status 5). Their status codes already map (PRE_ANNOUNCED, IN_TRANSIT), so nothing changes for them.
+   - `J63` "Return shipment delivered", `I07` "Return shipment sorted, will be transferred to sender" and
+     `X24` (status 11). ADR-014 maps them, and a later status 11, to RETURNED_TO_SENDER, which is right for
+     an outbound parcel. On a Return v4 parcel the "sender" is the webshop, so they are **the arrival with
+     us**.
+   - The "going back" codes (`H01`…`H52`, `K43`, `X22`, `Y16`…`Y47`) followed by status 11 still mean that a
+     parcel went back to whoever sent it. For a return parcel that's the customer.
+   - Sandbox parcels are never scanned (ADR-014), so this comes from the spec only. The fixture
+     `status_return_delivered.json` follows it.
+2. **The adapter doesn't know a parcel's direction.** A barcode doesn't show it, and a future webhook
+   (story 10) won't either.
+3. **Frappe 15.126.1 drops content attachments from queued email.** `QueueBuilder.get_attachments` stores
+   only `fid`, `file_url` and print-format attachments in the Email Queue. A `{"fname", "fcontent"}`
+   attachment of a queued `frappe.sendmail` is silently lost. A `fid` is resolved at send time
+   (`SendMailContext.attachments` → `File.get_content()`) and embedded in the MIME message.
+4. **`reference_doctype`/`reference_name` alone don't show the email on the form.** The timeline shows
+   Communications. Frappe's own `communication.email._make` inserts a Communication and passes
+   `communication=` to `frappe.sendmail`.
+5. **Frappe's Jinja leaves an unknown name as written** (`{{ value_of_goods }}` stays literal). A template
+   can't reach data the context doesn't hold.
+6. **PostNL's 10-minute rule** (ADR-017): share a return code no earlier than 10 minutes after the Return v4
+   call. The outbox runs the handler right after `return_label_created`.
+
+**Decision.**
+- **Return meaning on the event.** `TrackingEvent.return_status` (optional) is the status when the parcel is
+  a return coming to us, set only when it differs. PostNL sets it to DELIVERED for status 11/22 and for
+  `J63`/`I07`/`X24`, unless a going-back event came first (`mapping.GOING_BACK_EVENTS`). Ingest uses it for
+  parcels with `is_return = 1` before storing and applying the event, so the stored status is the applied
+  one. A webhook adapter fills the same field, so story 10 needs nothing extra.
+- **Return events** (`services/tracking.py`). For a return parcel, the first change into HANDED_OVER,
+  IN_TRANSIT, OUT_FOR_DELIVERY, AVAILABLE_FOR_PICKUP or DELIVERED emits `return_in_transit`, once per parcel:
+  it isn't emitted when a Shipping Event of that type exists for the parcel. A parcel whose first news is
+  the arrival gets `return_in_transit` too. DELIVERED emits `return_delivered`. No outbound type is emitted
+  for a return.
+- **Polling unused returns.** `next_poll(..., expires_on)`: a parcel still CREATED/PRE_ANNOUNCED after the
+  day of its `return_expires_on` is no longer polled. `tracking_max_days` still applies, so polling stops
+  at whichever comes first. `is_stalled` only concerns moving statuses, so an unused label is never stalled.
+- **The email** (`services/return_delivery.py`, public `send_return_label(return_shipment, *, to, resend)`):
+  - Recipient: `to`, else the original Shipment's `delivery_contact_email`, its Contact's `email_id`, then
+    its Address's `email_id`. Exactly one address, checked with `validate_email_address`.
+  - Context: `customer_name`, `shipment`, `original_shipment`, `return_code`, `expires_on`, `carrier`. The
+    drop-off instructions are the template's own text.
+  - Attachments: per parcel, its `return_code_file` when the carrier gave a code, else its `label_file`, as
+    `{"fid": <private File>}` (finding 3). Following ADR-017, a code goes without the full label. A File that
+    isn't private is refused.
+  - A Communication on the return Shipment, then `frappe.sendmail(..., reference_doctype="Shipment",
+    reference_name, communication)`. Both run in a savepoint. When queueing fails, both are rolled back,
+    the Shipment gets a comment, `log_once("return_email", shipment)` logs it, and `ReturnEmailError` is
+    raised.
+  - `si_return_email_sent_at` / `si_return_email_to` (new, read-only, no_copy) are set only after queueing.
+    Once they're set, a send is refused unless `resend` is true, and a resend is commented.
+  - Refused with a translated message, nothing sent: not a labelled return, already sent, an expired label
+    (`return_expires_on` before today; void and create a new return label), a code not shareable yet, no
+    template.
+- **10-minute rule.** `Capabilities.return_code_delay` (default 0; PostNL 10 minutes) is counted from the
+  creation of the `return_code_file` File.
+- **Outbox deferral** (a story-11 contract addition; the user's choice). A handler may raise
+  `core.events.DeliverLater(at)`. The delivery stays **Pending** with `next_attempt_at = at`, no attempt is
+  counted and nothing is logged. `_deliver` skips a delivery whose `next_attempt_at` is in the future
+  whether it is Pending or Failed, and the 5-minute sweep delivers it. Newer events of that parcel wait for
+  that handler, as for any unfinished delivery.
+- **The internal handler** `on_return_label_created`, registered in this app's own
+  `shipping_event_handlers`:
+  - It only acts for submitted, LABELLED, On request returns that haven't been sent. Each parcel has an
+    event, and the first one sends.
+  - A code that isn't shareable yet → `DeliverLater`.
+  - `ReturnEmailError` → it returns, because the failure is already commented and logged and the user
+    retries with **Retry email**.
+  - Other validation problems (no address, no template) → a comment, then it returns.
+  - Anything else raises and is retried by the outbox like any consumer.
+- **Template.** The user chose to seed one. `install.ensure_return_email_template` (after_install,
+  after_migrate):
+  - It creates **Shipping Return Label** when it is missing and never changes it afterwards.
+  - It sets it in saved Shipping Settings only when it has just created it, so a field that was cleared
+    on purpose stays empty.
+  - Never-saved settings are left alone, as in ADR-014: the field default names the template. While the
+    template field is empty, nothing is emailed; this is the feature's off switch.
+  - New fields: Shipping Settings `return_email_template` (Link Email Template) and `return_email_sender`
+    (Link Email Account; empty uses the default outgoing account). An account that can't send counts as a
+    queue failure.
+- **Desk** (return Shipment, Shipping User/Manager with write permission). Under Return:
+  - **Send return label** (in the box);
+  - **Retry email** (on request, not sent);
+  - **Resend return label** (sent; a dialog with the address and a confirmation).
+
+  When something blocks sending, the form shows why instead. The desk action returns
+  `{ok: False, message}` on a queue failure instead of raising, so the request keeps the comment and the
+  log.
+
+**Consequences.**
+- No `allow_guest` endpoint and no public URL: the PDF reaches the customer only as an attachment.
+- Send-time SMTP failures happen after queueing. They show on the Email Queue and the Communication, not
+  as a Retry email; `si_return_email_sent_at` means "queued".
+- Consumer apps can use `DeliverLater`. The sweep runs every 5 minutes, so a deferred delivery can run up
+  to 5 minutes after `at`.
+- Acceptance on the sandbox (a real email with a working label) needs an outgoing Email Account and RETURN
+  product rows on dev. These aren't set up yet (story 12's open items).

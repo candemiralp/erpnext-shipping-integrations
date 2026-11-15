@@ -9,8 +9,10 @@ NOW = datetime(2026, 11, 14, 12, 0)
 LABELLED = NOW - timedelta(days=1)
 
 
-def poll(status, now=NOW, attempts=0, *, labelled_at=LABELLED, max_days=30, voided=False):
-	return next_poll(status, labelled_at, now, attempts, max_days=max_days, voided=voided)
+def poll(status, now=NOW, attempts=0, *, labelled_at=LABELLED, max_days=30, voided=False, expires_on=None):
+	return next_poll(
+		status, labelled_at, now, attempts, max_days=max_days, voided=voided, expires_on=expires_on
+	)
 
 
 class TestNextPoll(unittest.TestCase):
@@ -65,6 +67,16 @@ class TestNextPoll(unittest.TestCase):
 	def test_back_off_still_stops_for_final_and_old_parcels(self):
 		self.assertIsNone(poll(S.DELIVERED, attempts=2))
 		self.assertIsNone(poll(S.IN_TRANSIT, attempts=2, labelled_at=NOW - timedelta(days=40)))
+
+	def test_unused_return_label_stops_after_its_expiry(self):
+		today, yesterday = NOW.date(), NOW.date() - timedelta(days=1)
+		for status in (S.CREATED, S.PRE_ANNOUNCED):
+			with self.subTest(status=status):
+				self.assertIsNone(poll(status, expires_on=yesterday))
+				self.assertIsNotNone(poll(status, expires_on=today), "polled through its last day")
+				self.assertIsNone(poll(status, attempts=2, expires_on=yesterday))
+		# Once the carrier has it, the parcel is tracked until it arrives (or max_days).
+		self.assertEqual(poll(S.IN_TRANSIT, expires_on=yesterday), NOW + timedelta(hours=2))
 
 	def test_never_more_often_than_hourly(self):
 		for status in set(S) - FINAL:

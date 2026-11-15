@@ -14,7 +14,11 @@
   "log_retention_days",
   "tracking_max_days",
   "tracking_enabled",
-  "tracking_batch_size"
+  "tracking_batch_size",
+  "returns_section",
+  "return_email_template",
+  "column_break_returns",
+  "return_email_sender"
  ],
  "fields": [
   {
@@ -91,11 +95,35 @@
    "fieldname": "tracking_batch_size",
    "fieldtype": "Int",
    "label": "Tracking Batch Size"
+  },
+  {
+   "fieldname": "returns_section",
+   "fieldtype": "Section Break",
+   "label": "Returns"
+  },
+  {
+   "default": "Shipping Return Label",
+   "description": "Email sent to the customer with the return label or return code. Context: customer_name, shipment, original_shipment, return_code, expires_on, carrier.",
+   "fieldname": "return_email_template",
+   "fieldtype": "Link",
+   "label": "Return Email Template",
+   "options": "Email Template"
+  },
+  {
+   "fieldname": "column_break_returns",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Send return emails from this account. Empty: the default outgoing account.",
+   "fieldname": "return_email_sender",
+   "fieldtype": "Link",
+   "label": "Return Email Sender",
+   "options": "Email Account"
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-14 18:00:00.000000",
+ "modified": "2026-11-15 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Shipping",
  "name": "Shipping Settings",

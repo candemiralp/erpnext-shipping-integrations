@@ -3,6 +3,7 @@ domain objects out. DHL (phase 2) must fit this contract without core changes.""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 from .enums import Direction, LabelFormat, ServiceLevel
@@ -25,6 +26,8 @@ class Capabilities:
 	return_in_box: bool
 	label_formats: frozenset[LabelFormat]
 	required_credentials: frozenset[str]  # Carrier Account fields that must be filled
+	# Returns: share a return code with the customer only this long after it was created (ADR-018).
+	return_code_delay: timedelta = timedelta(0)
 
 
 class CarrierAdapter(Protocol):

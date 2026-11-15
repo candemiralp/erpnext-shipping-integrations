@@ -7,12 +7,12 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import frappe
-from frappe.utils import get_datetime, get_system_timezone, now_datetime
+from frappe.utils import add_days, get_datetime, get_system_timezone, now_datetime, today
 
 from shipping_integrations.shipping.core.enums import ParcelStatus
 from shipping_integrations.shipping.core.errors import CarrierAuthError, CarrierTransientError
 from shipping_integrations.shipping.core.model import Notice, TrackingEvent
-from shipping_integrations.shipping.services import labels, tracking
+from shipping_integrations.shipping.services import events, labels, tracking
 from shipping_integrations.shipping.tests.test_labels import (
 	LABEL_CARRIERS,
 	NO_SHIPPING_ROLE,
@@ -327,6 +327,92 @@ class TestIngest(TrackingTestCase):
 		parcel.reload()
 		self.assertEqual((parcel.status, parcel.poll_attempts), ("CREATED", 0))
 		self.assertIsNotNone(parcel.next_poll_at)
+
+
+class TestReturnTracking(TrackingTestCase):
+	"""Story 13: a return parcel coming back to us."""
+
+	def return_parcel(self, **values):
+		name = self.labelled()
+		parcel = self.parcel(name)
+		frappe.db.set_value("Shipping Parcel", parcel.name, {"is_return": 1, **values})
+		self.tracking_emit.side_effect = events.emit  # real Shipping Events: "once" is read from them
+		return name, parcel
+
+	def test_return_events_instead_of_outbound_ones(self):
+		name, parcel = self.return_parcel()
+		number = parcel.tracking_number
+		tracking.ingest(
+			parcel.name,
+			[
+				event(number, P.HANDED_OVER, -5),
+				event(number, P.IN_TRANSIT, -4),
+				event(number, P.EXCEPTION, -3),
+				event(number, P.IN_TRANSIT, -2),
+			],
+		)
+		self.assertEqual(self.emitted(), [("return_in_transit", name, parcel.name)])
+
+		tracking.ingest(
+			parcel.name, [event(number, P.OUT_FOR_DELIVERY, -1.5), event(number, P.DELIVERED, -1)]
+		)
+		self.assertEqual(
+			self.emitted(),
+			[("return_in_transit", name, parcel.name), ("return_delivered", name, parcel.name)],
+		)
+		self.assertEqual(frappe.db.get_value("Shipping Parcel", parcel.name, "status"), "DELIVERED")
+
+	def test_first_news_is_the_arrival(self):
+		name, parcel = self.return_parcel()
+		tracking.ingest(parcel.name, [event(parcel.tracking_number, P.DELIVERED, -1)])
+		self.assertEqual(
+			self.emitted(),
+			[("return_in_transit", name, parcel.name), ("return_delivered", name, parcel.name)],
+		)
+
+	def test_return_status_applies_to_return_parcels_only(self):
+		outbound = self.labelled()
+		outbound_parcel = self.parcel(outbound)
+		name, parcel = self.return_parcel()
+
+		def arrived(number):
+			return event(number, P.RETURNED_TO_SENDER, -1, code="J63", return_status=P.DELIVERED)
+
+		tracking.ingest(outbound_parcel.name, [arrived(outbound_parcel.tracking_number)])
+		tracking.ingest(parcel.name, [arrived(parcel.tracking_number)])
+
+		self.assertEqual(
+			frappe.db.get_value("Shipping Parcel", outbound_parcel.name, "status"), "RETURNED_TO_SENDER"
+		)
+		self.assertEqual(frappe.db.get_value("Shipping Parcel", parcel.name, "status"), "DELIVERED")
+		self.assertEqual([row.status for row in self.stored(parcel.name)], ["DELIVERED"])
+		self.assertEqual(
+			self.emitted(),
+			[
+				("returned_to_sender", outbound, outbound_parcel.name),
+				("return_in_transit", name, parcel.name),
+				("return_delivered", name, parcel.name),
+			],
+		)
+
+	def test_unused_return_stops_polling_at_expiry_without_stalled(self):
+		_name, parcel = self.return_parcel(return_expires_on=add_days(today(), -1))
+		frappe.db.set_value("Shipping Parcel", parcel.name, "creation", now_datetime() - timedelta(days=5))
+
+		tracking.ingest(parcel.name, [event(parcel.tracking_number, P.PRE_ANNOUNCED, -100)])
+
+		row = frappe.db.get_value(
+			"Shipping Parcel", parcel.name, ["status", "next_poll_at", "stalled"], as_dict=True
+		)
+		self.assertEqual((row.status, row.next_poll_at, row.stalled), ("PRE_ANNOUNCED", None, 0))
+		self.assertEqual(self.emitted(), [])
+
+		tracking.schedule_first_poll([parcel.name], "fake_tracking")
+		self.assertIsNone(frappe.db.get_value("Shipping Parcel", parcel.name, "next_poll_at"))
+
+		frappe.db.set_value("Shipping Parcel", parcel.name, "return_expires_on", today())
+		tracking.ingest(parcel.name, [])
+		self.assertIsNotNone(frappe.db.get_value("Shipping Parcel", parcel.name, "next_poll_at"))
 
 
 class TestScheduling(TrackingTestCase):

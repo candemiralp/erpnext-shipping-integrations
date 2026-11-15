@@ -73,6 +73,12 @@ A handler receives one argument, `event: dict`, **schema version 1**:
   need with your own permissions.
 - For a return (`is_return: true`), `return_against` is the original Shipment and
   `references.delivery_notes` are the **original's** Delivery Notes (a return has none of its own).
+- A return parcel emits only the return types: `return_label_created` (label made),
+  `return_in_transit` (once, on its first movement at the carrier, also when the first news is the
+  arrival) and `return_delivered` (arrived back with us). No outbound tracking types are emitted for it.
+  **The shipping app stops at `return_delivered`**: it records the status and emits the event. Sales
+  Returns, restocking, credit notes and marketplace refunds are done in ERPNext or by consumer apps that
+  subscribe to `return_delivered`.
 - **Versioning.** Fields may be added within schema 1 (such as `will_retry` and `reason`). Removing or
   renaming a field needs schema 2.
 
@@ -82,6 +88,9 @@ Rules for handlers:
 - **Raise to be retried.** An exception means "retry me later", and returning normally means "done".
   Don't commit or roll back yourself: your handler runs in a savepoint, and what it wrote is rolled
   back when it raises.
+- **Not yet?** Raise `shipping_integrations.shipping.core.events.DeliverLater(at)` (a naive datetime in
+  the system timezone). The delivery stays Pending until `at`: no attempt is counted and nothing is
+  logged. Newer events of the parcel wait for it, as for a retry.
 - Handlers run as the background job user (Administrator). Check permissions yourself for anything
   user-facing.
 - Each handler is delivered separately. A failing handler never affects shipping or other handlers.
@@ -161,6 +170,24 @@ name = returns.register_customer_return(
 - `register_customer_return` creates the return without a Carrier Account (no carrier label) and
   registers the customer's tracking number (`labels.register_external_label`).
 
+Emailing the return label to the customer (story 13, ADR-018):
+
+```python
+from shipping_integrations.shipping.services import return_delivery
+
+address = return_delivery.send_return_label(
+    "SHIPMENT-00013",      # the return Shipment, LABELLED
+    to=None,               # default: the original's delivery contact email, its Contact, its Address
+    resend=False,          # True to send it again after it was sent
+)
+```
+
+- Sends at most once: once **Return Email Sent At** is set, it refuses unless `resend=True` (which adds a
+  comment). It refuses an expired label, a return code the carrier doesn't allow sharing yet, a missing or
+  invalid address, and a missing template (translated `frappe.ValidationError`, nothing sent).
+- When the email can't be queued, it comments on the Shipment, logs `return_email` and raises
+  `return_delivery.ReturnEmailError`. It checks no permissions: the caller does.
+
 #### Registering a carrier adapter
 
 ```python
@@ -234,7 +261,8 @@ ERPNext must already be on the bench.
   scheduled jobs do nothing while it is off), default account and service level,
   **Debug Logging**, retention days for labels and logs, tracking window, and the role that
   is notified about failures. **Tracking Enabled** (off by default) and **Tracking Batch Size**
-  control parcel tracking (see *Tracking*).
+  control parcel tracking (see *Tracking*). **Return Email Template** and **Return Email Sender**
+  control the return email (see *Returns*).
 - **Shipping Log** (Shipping Manager, read-only). Every failed carrier call, every
   successful non-GET call, and with **Debug Logging** also every successful GET. Request and
   response are redacted (credentials, tokens and keys become `***`), label bytes are
@@ -358,7 +386,8 @@ ERPNext must already be on the bench.
       only when scanned is still to be confirmed with PostNL (ADR-017).
   - **Tracking** uses PostNL's Shippingstatus **v2**, because there is no v4 status API yet (ADR-014).
     The same API key needs access to it. It makes one call per parcel and reads the full history. A
-    parcel returned to the sender shows RETURNED_TO_SENDER, not DELIVERED. An unknown PostNL code is
+    parcel returned to the sender shows RETURNED_TO_SENDER, not DELIVERED. A **return** parcel that
+    arrives with us ("return shipment delivered", `J63`) is DELIVERED (ADR-018). An unknown PostNL code is
     shown as IN_TRANSIT (sorting phase) or EXCEPTION, and logged once in the Shipping Log
     (`postnl_status`), so the map can be completed.
   - **Printing.** Print the PDF on the 10x15 printer at **100% scale** (no "fit to page"); PostNL
@@ -453,6 +482,31 @@ ERPNext must already be on the bench.
     the outbound label was printed first, print the return from its own Shipment (**Print labels**).
     On-request returns are not added: they go to the customer (story 13).
   - Return labels are private files, like outbound labels.
+  - **Return email** (story 13). The customer gets the return label by email from ERPNext:
+    - **On request** returns are emailed automatically once their label exists (the app's own outbox
+      handler on `return_label_created`). With a return code (PostNL `return_code`), only the code and its
+      PDF are sent, never the full label, and not before the carrier allows it (PostNL: 10 minutes after
+      the label; the delivery waits, Pending).
+    - **In the box** returns are not emailed: the label is in the parcel. **Return → Send return label**
+      on the return Shipment sends it when the customer lost it.
+    - It goes to the email of the original Shipment's delivery contact (else its Contact, else its
+      Address). The send dialog lets you give another address.
+    - Sent once: **Return Email Sent At** and **Return Email Sent To** on the return Shipment, and the email
+      in its timeline. **Return → Resend return label** sends it again after a confirmation, and a
+      comment records who resent it.
+    - **Retry email** appears when an on-request return wasn't emailed, e.g. without an address or when
+      the email couldn't be queued (commented, logged as `return_email`). When something blocks sending
+      (no template, an expired label, a code the carrier doesn't allow sharing yet), the form says why
+      instead. An expired label can't be sent: void the return and create a new return label.
+    - The template is **Shipping Settings → Return Email Template**. The app creates **Shipping Return
+      Label** on install and never changes it afterwards; edit it to your wording. It is rendered with
+      `customer_name`, `shipment` (the return), `original_shipment`, `return_code`, `expires_on` and
+      `carrier` only: no prices, no order contents. Write the drop-off instructions in the template.
+    - **Return Email Sender** picks the Email Account; empty uses the default outgoing account. The
+      label PDFs go as attachments of their private files, never as links.
+  - **Where the shipping app stops.** When the return parcel arrives, it records DELIVERED and emits
+    `return_delivered`. Sales Returns, restocking, credit notes and marketplace refunds are done in
+    ERPNext or by apps that subscribe to `return_delivered`.
 - **Tracking** (story 09). Parcel status is kept up to date by polling the carrier. Webhooks follow in
   story 10.
   - **Switch it on**: Shipping Settings → **Tracking Enabled**. Each Carrier Account has its own
@@ -466,6 +520,7 @@ ERPNext must already be on the bench.
     | HANDED_OVER, IN_TRANSIT, EXCEPTION | +2h |
     | OUT_FOR_DELIVERY, AVAILABLE_FOR_PICKUP | +1h |
     | DELIVERED, RETURNED_TO_SENDER, CANCELLED, voided, or older than **Tracking Max (Days)** | stops |
+    | A return label still unused (CREATED, PRE_ANNOUNCED) after its **Return Expires On** | stops |
 
     The first poll is scheduled when the label is created. A failed poll is retried after 30 minutes ×
     the number of failures, at most 4 hours (the parcel's **Poll Attempts**). When the carrier rejects
@@ -476,7 +531,8 @@ ERPNext must already be on the bench.
       Shipment's **Parcel Status** (its least advanced parcel; any EXCEPTION wins).
     - A tracking timeline on the parcel and on the Shipment (**Shipping Tracking Event**: read-only,
       one row per carrier event, never stored twice).
-    - **Stalled** on a parcel: in transit without a new event for 72 hours. Polling goes on.
+    - **Stalled** on a parcel: in transit without a new event for 72 hours. Polling goes on. An unused
+      return label (no events after its creation is normal, e.g. in the box) is never stalled.
   - **Refresh tracking** (button on the parcel and on a labelled Shipment, Shipping User and Manager):
     asks the carrier now. It runs at most once per 5 minutes per parcel; within that time the button
     says so.
@@ -484,14 +540,17 @@ ERPNext must already be on the bench.
     logged as `tracking_clock_skew`). Malformed events are logged (`tracking_ingest`) and skipped.
   - Each status change emits a shipping event (`handed_over`, `in_transit`, `out_for_delivery`,
     `available_for_pickup`, `delivered`, `exception`, `returned_to_sender`) for the outbox (story 11).
+    A return parcel emits `return_in_transit` (first movement) and `return_delivered` instead (story 13).
 - **Event outbox** (Shipping Manager, read-only: **Shipping Event** and **Shipping Event Delivery**).
   - Every label and tracking change writes a Shipping Event in the same transaction. It is then handed
     to each handler that installed apps register (see *Subscribing to shipping events*). There is nothing
-    to switch on: with no handlers registered, events are simply marked **Dispatched**.
+    to switch on: with no handlers registered, events are simply marked **Dispatched**. This app registers
+    one itself, for `return_label_created` (the return email).
   - One **Shipping Event Delivery** per handler: Pending → Done, or Failed (with **Last Error**) and
     retried after 1 min, 5 min, 30 min, 2 h, then every 6 h. After 8 failed attempts it is **Dead**: the
     notify role gets a notification (at most once per handler per 6 hours), and failures are logged as
-    `event_handler` in the Shipping Log (once per handler per 6 hours).
+    `event_handler` in the Shipping Log (once per handler per 6 hours). A handler that asked to be
+    called later stays Pending with a **Next Attempt At**.
   - On a delivery: **Retry** (Failed or Dead: delivers again now, with a fresh set of attempts) and
     **Mark done** (asks for a reason, kept as a comment; use it when the consumer was handled another
     way).

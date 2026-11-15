@@ -150,6 +150,9 @@ class TrackingEvent:
 	raw_description: str
 	location: str | None
 	partner_tracking_number: str | None = None
+	# The status when the parcel is a return shipment coming to us, if it differs from `status`:
+	# e.g. "return shipment delivered" is a delivery to us, not a return to the sender (ADR-018).
+	return_status: ParcelStatus | None = None
 
 	def __post_init__(self):
 		if self.occurred_at.utcoffset() is None:
