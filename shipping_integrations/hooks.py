@@ -96,7 +96,7 @@ after_migrate = "shipping_integrations.install.after_migrate"
 # Shipping extension points
 # -------------------------
 # Code to run is resolved only from these hooks, never from strings stored in the
-# database. The event-handler shape is defined in story 11.
+# database.
 #
 # shipping_carriers = {"<code>": "dotted.path.to.AdapterClass"}
 # The class subclasses shipping.core.adapter.BaseAdapter and its `code` equals the key.
@@ -105,6 +105,9 @@ shipping_carriers = {
 	"external": "shipping_integrations.shipping.carriers.external.adapter.ExternalAdapter",
 	"postnl": "shipping_integrations.shipping.carriers.postnl.adapter.PostNLAdapter",
 }
+#
+# shipping_event_handlers = {"<event type>" or "*": ["dotted.path.to.handler", ...]}
+# A handler receives one argument, the event dict (schema 1, see the README). This app registers none.
 shipping_event_handlers = {}
 
 # Uninstallation
@@ -194,8 +197,12 @@ scheduler_events = {
 	"cron": {
 		"*/10 * * * *": ["shipping_integrations.shipping.services.labels.sweep"],
 		"*/15 * * * *": ["shipping_integrations.shipping.services.tracking.poll"],
+		"*/5 * * * *": ["shipping_integrations.shipping.services.events.sweep"],
 	},
-	"daily": ["shipping_integrations.shipping.services.log.delete_old_logs"],
+	"daily": [
+		"shipping_integrations.shipping.services.log.delete_old_logs",
+		"shipping_integrations.shipping.services.events.delete_old_events",
+	],
 }
 
 # scheduler_events = {
@@ -246,8 +253,9 @@ override_doctype_dashboards = {
 # -----------------------------------------------------------
 
 # ignore_links_on_delete = ["Communication", "ToDo"]
-# A log row records what happened; it never blocks deleting the document it refers to (ADR-011).
-ignore_links_on_delete = ["Shipping Log"]
+# A log row or outbox event records what happened; it never blocks deleting the document it refers
+# to (ADR-011, ADR-016).
+ignore_links_on_delete = ["Shipping Log", "Shipping Event"]
 
 # Request Events
 # ----------------

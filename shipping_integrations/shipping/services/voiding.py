@@ -98,7 +98,14 @@ def void_labels(shipment: str, reason: str) -> dict:
 				"{0} can't void labels, so these were voided here only. Destroy the printed labels: {1}"
 			).format(doc.carrier or carrier, ", ".join(local))
 		_comment(doc, message)
-		emit("label_voided", doc.name, extra={"reason": reason})
+		# One event per parcel (ADR-016), also for parcels voided by an earlier, partly failed call.
+		for parcel in frappe.get_all(
+			"Shipping Parcel",
+			filters={"shipment": doc.name, "voided": 1},
+			pluck="name",
+			order_by="parcel_index asc",
+		):
+			emit("label_voided", doc.name, parcel, extra={"reason": reason})
 	return {"status": doc.si_label_status, "voided": voided, "local": local, "failed": failed}
 
 

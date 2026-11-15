@@ -26,7 +26,67 @@ these hooks, never from strings stored in the database.
 | `shipping_event_handlers` | subscribe to shipping events (outbox) | story 11 |
 
 This app registers two carriers itself: `external` (labels made elsewhere) and `postnl` (see below).
-`shipping_event_handlers` is empty for now; its shape is documented in story 11.
+It registers no event handlers.
+
+#### Subscribing to shipping events (public API)
+
+A consumer app adds this to **its own** `hooks.py`:
+
+```python
+shipping_event_handlers = {
+    "label_created": ["consumer_app.shipping_hooks.on_label_created"],
+    "handed_over":   ["consumer_app.shipping_hooks.on_handed_over"],
+    "*":             ["consumer_app.shipping_hooks.on_any"],   # optional wildcard: every type
+}
+```
+
+A handler receives one argument, `event: dict`, **schema version 1**:
+
+```json
+{
+  "schema": 1,
+  "id": "SE-2026-000123",
+  "type": "label_created",
+  "occurred_at": "2026-11-14T09:12:00+01:00",
+  "shipment": "SHIP-0001",
+  "is_return": false,
+  "return_against": null,
+  "parcel": "SP-00042",
+  "carrier": "postnl",
+  "tracking_number": "3SABCD1234567",
+  "tracking_url": "https://...",
+  "status": "PRE_ANNOUNCED",
+  "references": {"delivery_notes": ["DN-0007"], "si_reference": "SHIP-0001"}
+}
+```
+
+- **Types (phase 1):** `label_created`, `label_failed`, `label_voided`, `handed_over`, `in_transit`,
+  `out_for_delivery`, `available_for_pickup`, `delivered`, `exception`, `returned_to_sender`, and for
+  returns `return_label_created`, `return_in_transit`, `return_delivered`.
+- `label_created` and `label_voided` come **once per parcel**, as do the tracking types. A Shipment with
+  three parcels gives three `label_created` events. Key on `shipment` if you act once per Shipment.
+  `label_failed` is about the Shipment (`parcel` is `null`). It comes after every failed label attempt,
+  with `"will_retry": true` while the app retries automatically. `label_voided` has `"reason"`.
+- `occurred_at` is when the state changed in ERPNext, in the system timezone. `status` is the parcel's
+  canonical status (the Shipment's for `label_failed`).
+- The payload has no addresses or names, only references, tracking data and status. Look up what you
+  need with your own permissions.
+- **Versioning.** Fields may be added within schema 1 (such as `will_retry` and `reason`). Removing or
+  renaming a field needs schema 2.
+
+Rules for handlers:
+- **Be idempotent, keyed on `event["id"]`.** Delivery is at-least-once.
+- **Don't call back into the label workflow synchronously.** Queue your own job if you need to.
+- **Raise to be retried.** An exception means "retry me later", and returning normally means "done".
+  Don't commit or roll back yourself: your handler runs in a savepoint, and what it wrote is rolled
+  back when it raises.
+- Handlers run as the background job user (Administrator). Check permissions yourself for anything
+  user-facing.
+- Each handler is delivered separately. A failing handler never affects shipping or other handlers.
+  Events of one parcel reach each handler in the order they happened. While your handler is retrying
+  an older event of a parcel, newer events of that parcel wait for you.
+- Only the hooks decide what runs. When your app is uninstalled, its pending deliveries become
+  **Dead** ("handler removed") and are never imported from the stored path.
 
 #### Label API (for other apps)
 
@@ -348,6 +408,20 @@ ERPNext must already be on the bench.
     logged as `tracking_clock_skew`). Malformed events are logged (`tracking_ingest`) and skipped.
   - Each status change emits a shipping event (`handed_over`, `in_transit`, `out_for_delivery`,
     `available_for_pickup`, `delivered`, `exception`, `returned_to_sender`) for the outbox (story 11).
+- **Event outbox** (Shipping Manager, read-only: **Shipping Event** and **Shipping Event Delivery**).
+  - Every label and tracking change writes a Shipping Event in the same transaction. It is then handed
+    to each handler that installed apps register (see *Subscribing to shipping events*). There is nothing
+    to switch on: with no handlers registered, events are simply marked **Dispatched**.
+  - One **Shipping Event Delivery** per handler: Pending → Done, or Failed (with **Last Error**) and
+    retried after 1 min, 5 min, 30 min, 2 h, then every 6 h. After 8 failed attempts it is **Dead**: the
+    notify role gets a notification (at most once per handler per 6 hours), and failures are logged as
+    `event_handler` in the Shipping Log (once per handler per 6 hours).
+  - On a delivery: **Retry** (Failed or Dead: delivers again now, with a fresh set of attempts) and
+    **Mark done** (asks for a reason, kept as a comment; use it when the consumer was handled another
+    way).
+  - A sweep every 5 minutes retries due deliveries and picks up events whose job was lost.
+  - Housekeeping (daily): Dispatched events older than 90 days whose deliveries are all Done are
+    deleted. Events with a Dead delivery are kept until handled.
 - **Thermal printer (VEVOR) operator notes.**
   - Driver paper size **100x150 mm (4x6")**, scale **100% / actual size** (never "fit to page"),
     browser margins **none**, headers and footers **off**.

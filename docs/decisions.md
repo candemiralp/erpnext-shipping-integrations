@@ -1045,3 +1045,60 @@ that can't be authenticated stays disabled. Overview §6 item 3 asks the same of
   `webhook_timestamp(headers, body) -> datetime | None` to the contract (default None).
 - To test "no DB writes in the request", assert `frappe.db.transaction_writes` is unchanged.
 - The contract suite already exercises `verify_webhook`/`parse_webhook` for adapters with `tracking_push`.
+
+---
+
+## ADR-016: Event outbox and consumer hook contract (story 11, 2026-11-14)
+
+**Context.** Other apps (bol, Shopify, Zalando, …) must react to shipping events without this app
+knowing them. Delivery has to be reliable (at-least-once per handler), isolated per handler and
+visible when it fails. Stories 05, 08 and 09 already called a no-op `emit`.
+
+**Decision.**
+1. **Outbox.** `services.events.emit` inserts a **Shipping Event** (payload built by the pure
+   `core/events.py::build_payload`) in the caller's transaction and never commits. Dispatch is queued
+   after commit (`short` queue, job id `si_event::<event>`, deduplicated). The kwarg is
+   `shipping_event`, because `event` is a parameter of `frappe.enqueue`. A payload that can't be built
+   raises, so the caller's state change rolls back with it.
+2. **One event per parcel.** `label_created` and `label_voided` are emitted for each parcel (in parcel
+   order), like the tracking events. The payload's `parcel` and `tracking_number` are then always
+   filled, and per-parcel ordering covers the label events too. `label_voided` goes out for every voided
+   parcel once the Shipment reaches VOIDED, also for parcels voided by an earlier, partly failed call.
+   Consumers that act once per Shipment key on `shipment`.
+3. **`label_failed`** is emitted on every transition into FAILED, about the Shipment (`parcel: null`),
+   with `will_retry`. The error text stays out of the payload because it can quote address data. An
+   UNKNOWN outcome emits nothing: the label may exist.
+4. **Deliveries.** One **Shipping Event Delivery** per (event, handler), unique on both columns, so
+   creating the missing rows is idempotent. Handlers are resolved from the current hooks
+   (`shipping_event_handlers[type] + ["*"]`, each once) at dispatch time. A stored path is imported
+   only when the hooks still name it. Otherwise the delivery is Dead ("handler removed").
+5. **Running a handler.** The delivery row is locked (`for_update`, `skip_locked`) and checked again.
+   The handler runs in a savepoint with its own copy of the payload. On success the delivery becomes
+   Done. On an exception the savepoint is rolled back (a full rollback if the handler broke the
+   transaction), and the delivery becomes Failed with a backoff of 1m, 5m, 30m, 2h, then 6h. After 8
+   attempts it is Dead. Every delivery is committed on its own. A row locked by another job counts as
+   pending, which in normal operation gives exactly-once delivery.
+6. **Ordering per (parcel, handler).** Dispatching an event dispatches every Pending event of its
+   parcel, in `created_at, name` order. A delivery for handler H waits while an older event of the
+   parcel has an unfinished delivery for H. A failing handler A never holds back handler B.
+   Shipment-level events (`label_failed`) are not ordered.
+7. **Noise.** Each failure is kept in `last_error` (traceback). The Shipping Log gets
+   `event_handler` once per handler per 6h (`log_once`). A Dead delivery notifies the notify role once
+   per handler per 6h (`event_dead`): a broken consumer doesn't flood anyone.
+8. **No toggle** (an exception to the Definition of Done). Turning the outbox off would break its
+   guarantee, and it does nothing until an app registers a handler: with none, events go straight to
+   Dispatched. Dispatch and sweep are not gated on Shipping Settings.
+9. **Sweep** every 5 minutes (`dispatch_pending`, one deduplicated job): every Pending event, once per
+   parcel chain. It also catches events whose job was lost. **Housekeeping** (daily): Dispatched events
+   older than 90 days whose deliveries are all Done are deleted with their deliveries. 90 days is a
+   constant; story 14 owns retention settings. Events with a Dead delivery are kept.
+10. **Desk.** Both DocTypes are read-only, readable by Shipping Manager only. On a delivery,
+    **Retry** (Failed/Dead → Pending, attempts reset, event back to Pending, dispatch queued) and
+    **Mark done** (reason required, kept as a comment) are Shipping Manager only.
+11. `Shipping Event` is in `ignore_links_on_delete`: like a log row (ADR-011), an event never blocks
+    deleting the Shipment or parcel it reports on.
+
+**Consequences.** Consumers must be idempotent on `event["id"]`. A Shipment with N parcels gives N
+`label_created` events. A consumer installed later receives only events that are still Pending, not
+the history. The app references no consumer. The tests use an example handler module
+(`tests/fake_consumer.py`) registered through patched hooks.

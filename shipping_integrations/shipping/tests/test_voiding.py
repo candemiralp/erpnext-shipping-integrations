@@ -1,7 +1,7 @@
 """Void and reprint (story 08) on the test site, with a scripted adapter instead of a carrier."""
 
 import dataclasses
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import frappe
 
@@ -110,7 +110,13 @@ class TestVoid(VoidTestCase):
 			self.assertIn("Printed by mistake", self.parcel_comments(parcel.name))
 		self.assertIn("Printed by mistake", self.comments(name))
 		self.assertIn(frappe.session.user, self.comments(name))
-		self.void_emit.assert_called_once_with("label_voided", name, extra={"reason": "Printed by mistake"})
+		self.assertEqual(
+			self.void_emit.call_args_list,
+			[
+				call("label_voided", name, parcel.name, extra={"reason": "Printed by mistake"})
+				for parcel in self.parcels(name)
+			],
+		)
 
 	def test_not_found_at_the_carrier_counts_as_voided(self):
 		name = self.labelled()
@@ -148,6 +154,7 @@ class TestVoid(VoidTestCase):
 		)
 		self.assert_status(name, S.LABELLED)
 		self.assertEqual([p.voided for p in self.parcels(name)], [1, 0])
+		self.void_emit.assert_not_called()  # the Shipment isn't voided yet
 
 		VOIDS.calls = []
 		voiding.void_labels(name, "Cancelled order")
@@ -155,7 +162,10 @@ class TestVoid(VoidTestCase):
 		self.assertEqual(VOIDS.calls, [second])  # the voided parcel is skipped
 		self.assert_status(name, S.VOIDED)
 		self.assertEqual([p.voided for p in self.parcels(name)], [1, 1])
-		self.void_emit.assert_called_once()
+		self.assertEqual(  # one event per parcel, also for the one voided by the first call
+			[c.args for c in self.void_emit.call_args_list],
+			[("label_voided", name, parcel.name) for parcel in self.parcels(name)],
+		)
 
 	def test_local_void_when_the_carrier_cannot_void(self):
 		name = self.labelled("fake_labels")

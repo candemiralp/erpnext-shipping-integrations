@@ -29,6 +29,17 @@ def carrier_hooks(value=None):
 	return patch("frappe.get_hooks", side_effect=fake)
 
 
+def event_hooks(handlers: dict):
+	"""Patch the `shipping_event_handlers` hook to return `handlers` ({type or "*": [path, ...]}).
+	The dict is read on every call, so a test can change it while the patch is active."""
+	real = frappe.get_hooks
+
+	def fake(hook=None, *args, **kwargs):
+		return frappe._dict(handlers) if hook == "shipping_event_handlers" else real(hook, *args, **kwargs)
+
+	return patch("frappe.get_hooks", side_effect=fake)
+
+
 def ensure_company(name: str = COMPANY, abbr: str = "_TSC") -> str:
 	if not frappe.db.exists("Company", name):
 		# The test site skips the setup wizard; Company.on_update needs this record from it.
