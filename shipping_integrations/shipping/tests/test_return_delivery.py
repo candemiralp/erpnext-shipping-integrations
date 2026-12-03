@@ -13,7 +13,7 @@ from shipping_integrations.shipping.core.events import DeliverLater
 from shipping_integrations.shipping.services import events, labels, return_delivery, returns
 from shipping_integrations.shipping.tests.test_labels import NO_SHIPPING_ROLE, SCRIPT, SHIPPING_USER, full
 from shipping_integrations.shipping.tests.test_returns import ReturnAdapter, ReturnTestCase, _code_pdf
-from shipping_integrations.shipping.tests.utils import set_settings
+from shipping_integrations.shipping.tests.utils import ensure_outgoing_email_account, set_settings
 
 TEMPLATE = install.RETURN_EMAIL_TEMPLATE
 HANDLER = "shipping_integrations.shipping.services.return_delivery.on_return_label_created"
@@ -35,6 +35,7 @@ def with_code(expires_on=None):
 class ReturnEmailTestCase(ReturnTestCase):
 	def setUp(self):
 		super().setUp()
+		ensure_outgoing_email_account()
 		install.ensure_return_email_template()
 		set_settings(return_email_template=TEMPLATE, return_email_sender=None)
 		frappe.cache.delete_keys("si_log_once::return_email")

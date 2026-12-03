@@ -12,7 +12,7 @@ from shipping_integrations.shipping.core.errors import CarrierAuthError
 from shipping_integrations.shipping.services import monitoring
 from shipping_integrations.shipping.services.log import write_log
 from shipping_integrations.shipping.tests.test_requests import RequestTestCase
-from shipping_integrations.shipping.tests.utils import make_user, set_settings
+from shipping_integrations.shipping.tests.utils import ensure_outgoing_email_account, make_user, set_settings
 
 MANAGER = "si-monitor-manager@example.com"
 USER = "si-monitor-user@example.com"
@@ -32,6 +32,7 @@ class MonitoringTestCase(RequestTestCase):
 		self.addCleanup(frappe.db.rollback, save_point="si_monitor_test")
 		super().setUp()
 		self.addCleanup(frappe.set_user, "Administrator")
+		ensure_outgoing_email_account()
 		set_settings(enabled=1, notify_role="Shipping Manager")
 		frappe.cache.delete_keys("si_alert::")
 		# Nothing to report to start with: every check sees the whole site.
