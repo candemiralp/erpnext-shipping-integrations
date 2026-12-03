@@ -1,11 +1,12 @@
 # Decisions (ADR log)
 
-Newest last. Each entry: context, decision, consequences. Do not rewrite an accepted ADR.
-To change a decision, add a new ADR that supersedes it.
+Short records of decisions and of differences found between the stories and reality (carrier API
+specs, sandbox behaviour, installed apps). Newest at the bottom. Format: context → decision →
+consequences. An accepted ADR isn't rewritten: a new ADR supersedes it.
 
 ---
 
-## ADR-001: App boundary, module and extension points (story 01, 2026-11-13)
+## ADR-001 — App boundary, module and extension points (story 01, 2026-11-13)
 
 **Context.** The app must be usable by consumer apps (bol, Shopify, Zalando, …), but it
 must not know about them.
@@ -31,7 +32,7 @@ field comes back. Install functions raise on failure. Nothing is swallowed.
 
 ---
 
-## ADR-002: ERPNext core Shipment: investigation and field ownership (story 01, 2026-11-13)
+## ADR-002 — ERPNext core Shipment: investigation and field ownership (story 01, 2026-11-13)
 
 Inspected on the bench: ERPNext **15.125.0** (`erpnext/stock/doctype/shipment/`,
 `shipment_parcel/`, `shipment_delivery_note/`, `shipment_parcel_template/`, and
@@ -201,7 +202,7 @@ Checked on `dev.localhost` and `test.localhost`:
 
 ---
 
-## ADR-003: Incompatible with erpnext_shipping (story 01, 2026-11-13)
+## ADR-003 — Incompatible with erpnext_shipping (story 01, 2026-11-13)
 
 **Context.** `erpnext_shipping` (LetMeShip/Packlink/SendCloud) uses the same core Shipment
 fields: `service_provider`, `shipment_id`, `carrier`, `carrier_service`, `awb_number`,
@@ -218,7 +219,7 @@ the shared fields, there is no supported way to run both apps on one site.
 
 ---
 
-## ADR-004: Domain model, status machine and adapter contract (story 02, 2026-11-13)
+## ADR-004 — Domain model, status machine and adapter contract (story 02, 2026-11-13)
 
 **Context.** Every later story (labels, tracking, returns, DHL in phase 2) speaks the
 vocabulary defined in `shipping/core/`. The story leaves a few details open; these are the
@@ -268,7 +269,7 @@ adapter proves itself by passing the contract suite with its own fixtures.
 
 ---
 
-## ADR-005: Carrier Account, HTTP client, auth and Shipping Log (story 03, 2026-11-13)
+## ADR-005 — Carrier Account, HTTP client, auth and Shipping Log (story 03, 2026-11-13)
 
 **Context.** Story 03 adds credential storage, one HTTP client for every adapter, pluggable
 auth and an integration log. The story leaves some details open, and one rule needed
@@ -334,7 +335,7 @@ the default Address Template and the "Transit" Warehouse Type themselves.
 
 ---
 
-## ADR-006: Shipment extension, Shipping Parcel, address parsing and validation (story 04, 2026-11-13)
+## ADR-006 — Shipment extension, Shipping Parcel, address parsing and validation (story 04, 2026-11-13)
 
 **Context.** A Shipment must hold everything a label needs and be checked before any carrier
 call. The story leaves the parser's edge cases, how problems are combined, and the Shipment
@@ -393,7 +394,7 @@ users through **Check for shipping**.
 
 ---
 
-## ADR-007: Label workflow and the External carrier (story 05, 2026-11-13)
+## ADR-007 — Label workflow and the External carrier (story 05, 2026-11-13)
 
 **Context.** Story 05 turns a submitted Shipment into labels without ever paying twice or losing a
 label. ADR-002 deferred some Shipment fields to this story, and the story leaves details open:
@@ -474,7 +475,7 @@ adapter that sets `title` shows that name on the Shipment.
 
 ---
 
-## ADR-008: PostNL adapter, outbound labels (story 06, 2026-11-13)
+## ADR-008 — PostNL adapter, outbound labels (story 06, 2026-11-13)
 
 **Context.** Story 06 asks us to verify PostNL's current v4 APIs before coding. The specs and pages are in
 `docs/carriers/postnl/` (see `SOURCES.md`: live sandbox swagger plus the portal bundle dated 2026-04-11).
@@ -616,7 +617,7 @@ sandbox acceptance run decides.
 
 ---
 
-## ADR-009: Deleting Shipping Parcels (2026-11-14)
+## ADR-009 — Deleting Shipping Parcels (2026-11-14)
 
 **Context.** ADR-006 made Shipping Parcel read-only for everyone, so test parcels and the parcels of
 cancelled Shipments couldn't be removed. A Shipment can't be deleted while parcels link to it.
@@ -634,7 +635,7 @@ never cancels or voids anything at the carrier (story 08).
 
 ---
 
-## ADR-010: Deleting Shipping Log rows (2026-11-14)
+## ADR-010 — Deleting Shipping Log rows (2026-11-14)
 
 **Context.** Shipping Log was read-only in the desk (ADR-005), so only the daily retention job removed
 rows. Testing against the sandbox leaves rows a manager wants to clear by hand.
@@ -648,7 +649,7 @@ recovered. The retention job is unchanged.
 
 ---
 
-## ADR-011: Print runs (story 07, 2026-11-14)
+## ADR-011 — Print runs (story 07, 2026-11-14)
 
 **Context.** Story 07 merges label PDFs into one file for the VEVOR thermal printer, with an audit trail
 of what was printed and by whom. It assumes "100x150 / 4x6" labels and leaves open how runs are
@@ -704,10 +705,10 @@ started, how failures surface, and how the later label-UX work (06a) prints.
 
 ---
 
-## ADR-012: Label UX: Ship with carrier, labels on the Shipment, shipping desk (story 06a, 2026-11-14)
+## ADR-012 — Label UX: Ship with carrier, labels on the Shipment, shipping desk (story 06a, 2026-11-14)
 
 **Context.** Users found the label flow too fragmented: Delivery Note, Shipment, a manual reload,
-the Shipping Parcel list, the parcel form, then the PDF. Story 06a (`docs/stories/06a-label-ux.md`) was
+the Shipping Parcel list, the parcel form, then the PDF. Story 06a was
 added after 06 and built on story 07's print runs. Agreed with the user: 07 first, then 06a. Delivery
 Notes that never ship get a manual "No shipment needed" mark.
 
@@ -760,7 +761,7 @@ Notes that never ship get a manual "No shipment needed" mark.
 
 ---
 
-## ADR-013: Void and reprint (story 08, 2026-11-14)
+## ADR-013 — Void and reprint (story 08, 2026-11-14)
 
 **Context.** Story 08 voids labels that won't be used and reprints damaged ones, never reusing a tracking
 number. It asks to check whether PostNL has a carrier-side void, and leaves open what a void does to the
@@ -827,7 +828,7 @@ core Shipment fields, how a new label is made for the same Delivery Notes, and h
 
 ---
 
-## ADR-014: Tracking: polling engine and PostNL status (story 09, 2026-11-14)
+## ADR-014 — Tracking: polling engine and PostNL status (story 09, 2026-11-14)
 
 **Context.** Story 09 asks for a carrier-neutral polling engine, plus PostNL tracking on **Shipping Status
 v4** only, verified against the current docs first (endpoints, batch size, "updated since", status codes),
@@ -992,7 +993,7 @@ parcel was forgotten or its label was never used, and a person has to act: hand 
 void the label. CANCELLED would end tracking and hide a forgotten parcel. On the sandbox, these
 EXCEPTIONs are expected noise.
 
-## ADR-015: Tracking webhooks: PostNL Tracking Webhook v1 not available, story 10 paused (story 10, 2026-11-14)
+## ADR-015 — Tracking webhooks: PostNL Tracking Webhook v1 not available, story 10 paused (story 10, 2026-11-14)
 
 **Context.** Story 10 asks for a carrier-neutral webhook receiver plus a PostNL implementation on
 **Tracking Webhook v1**. Before coding, it asks to verify whether the webhook is live and enabled, how a
@@ -1056,7 +1057,7 @@ that can't be authenticated stays disabled. Overview §6 item 3 asks the same of
 
 ---
 
-## ADR-016: Event outbox and consumer hook contract (story 11, 2026-11-14)
+## ADR-016 — Event outbox and consumer hook contract (story 11, 2026-11-14)
 
 **Context.** Other apps (bol, Shopify, Zalando, …) must react to shipping events without this app
 knowing them. Delivery has to be reliable (at-least-once per handler), isolated per handler and
@@ -1113,7 +1114,7 @@ the history. The app references no consumer. The tests use an example handler mo
 
 ---
 
-## ADR-017: Return shipments and PostNL Return v4 (story 12, 2026-11-15)
+## ADR-017 — Return shipments and PostNL Return v4 (story 12, 2026-11-15)
 
 **Context.** Story 12 adds return labels for parcels coming back from NL, BE or DE: on request, or "in the
 box" with the outbound parcel. A return is a Shipment in the other direction, so the label workflow,
@@ -1254,7 +1255,7 @@ barcodes, tiny PDFs).
 
 ---
 
-## ADR-018: Return label delivery and inbound return tracking (story 13, 2026-11-15)
+## ADR-018 — Return label delivery and inbound return tracking (story 13, 2026-11-15)
 
 **Context.** Story 13 emails the customer the return label (or return code) exactly once, automatically
 for on-request returns through an internal outbox handler, and tracks return parcels until they arrive,
@@ -1365,11 +1366,11 @@ to verify PostNL's return-specific tracking codes. The email side was checked ag
 
 ---
 
-## ADR-019: Monitoring, retention, smoke test and hardening (story 14, 2026-11-15)
+## ADR-019 — Monitoring, retention, smoke test and hardening (story 14, 2026-11-15)
 
 **Context.** Story 14 makes problems reach a person without anyone reading logs, deletes label files and old
 records, adds a live smoke test against the sandbox, and closes the hardening checklist before go-live
-(`docs/go-live.md`). Checked against Frappe 15.126.1 and the PostNL docs in `docs/carriers/postnl/`.
+(`docs/usage/11-cutover.md`). Checked against Frappe 15.126.1 and the PostNL docs in `docs/carriers/postnl/`.
 
 **Findings.**
 1. **Notification Log of type Alert never emails** here: Frappe's `notification_skip_email_types = ["Alert"]`.

@@ -1,4 +1,4 @@
-// Copyright (c) 2026, Magnatlas and contributors
+// Copyright (c) 2026, Can Demiralp and contributors
 // For license information, please see license.txt
 
 // Ship with carrier (story 06a): a submitted Delivery Note becomes a labelled Shipment in one step.

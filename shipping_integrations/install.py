@@ -190,7 +190,7 @@ def before_uninstall():
 
 
 def prepare_restored_copy():
-	"""Run on a site restored from a backup, before its scheduler runs (docs/go-live.md):
+	"""Run on a site restored from a backup, before its scheduler runs (docs/usage/11-cutover.md):
 	`bench --site <copy> execute shipping_integrations.install.prepare_restored_copy`.
 
 	A copy must never poll, label or receive webhooks for production: the integration is switched
