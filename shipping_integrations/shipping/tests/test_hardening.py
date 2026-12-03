@@ -150,6 +150,23 @@ class TestUninstallAndRestore(FrappeTestCase):
 			self.assertEqual(frappe.db.count("Number Card", {"name": label}), 1)
 			self.assertEqual(frappe.db.get_value("Number Card", label, "modified"), modified[label])
 
+	def test_number_cards_have_no_currency(self):
+		# A default currency used to fill the cards' Link on insert, so counts showed as "€ 4.00".
+		previous = frappe.db.get_default("currency")
+		frappe.db.set_default("currency", "EUR")
+		self.addCleanup(frappe.db.set_default, "currency", previous)
+		label = install.NUMBER_CARDS[0][0]
+		frappe.delete_doc("Number Card", label, force=True, ignore_permissions=True)
+		install.ensure_number_cards()
+		self.assertFalse(frappe.db.get_value("Number Card", label, "currency"))
+
+	def test_number_cards_lose_a_stored_currency(self):
+		install.ensure_number_cards()
+		label = install.NUMBER_CARDS[0][0]
+		frappe.db.set_value("Number Card", label, "currency", "EUR")
+		install.ensure_number_cards()
+		self.assertFalse(frappe.db.get_value("Number Card", label, "currency"))
+
 	def test_prepare_restored_copy(self):
 		frappe.db.delete("Carrier Account")
 		production = make_account("_Test Prod Account", environment="Production").name

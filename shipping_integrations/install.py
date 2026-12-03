@@ -134,16 +134,26 @@ def ensure_number_cards():
 			"is_public": 1,
 			"is_standard": 0,  # standard cards are exported to files in developer mode
 			"module": MODULE,
+			# The cards count documents. A currency makes Frappe show "€ 4.00" for 4, and insert
+			# fills a None Link with the user's default currency: only "" stays empty.
+			"currency": "",
 		}
 		if frappe.db.exists("Number Card", label):
 			doc = frappe.get_doc("Number Card", label)
-			if any(doc.get(field) != value for field, value in values.items()):
+			if any(_differs(doc.get(field), value) for field, value in values.items()):
 				doc.update(values)
 				doc.save(ignore_permissions=True)
 		else:
 			frappe.get_doc({"doctype": "Number Card", "name": label, **values}).insert(
 				ignore_permissions=True
 			)
+
+
+def _differs(current, wanted) -> bool:
+	"""An empty Link reads back as None or "" depending on how it was saved."""
+	if wanted == "":
+		return current not in (None, "")
+	return current != wanted
 
 
 def ensure_return_email_template():

@@ -79,7 +79,22 @@ def check(doc) -> dict:
 		)
 	except ShippingValidationError as exc:
 		result["problems"] += exc.violations
+		result["street"], result["house_number"], result["house_number_addition"] = _partial_split(doc)
 	result["postal_code"] = normalize_postcode(doc.pincode, country)
 	if not result["postal_code"]:
 		result["problems"].append(f"Postcode {doc.pincode or ''!r} is invalid for {country}")
 	return result
+
+
+def _partial_split(doc) -> tuple[str | None, str | None, str | None]:
+	"""What the dialog can pre-fill when the split fails: the `si_` fields filled so far, or Address
+	Line 1 as the street when it holds no digit (a street name without its number). A line with
+	digits is left out: which part is the number is exactly what couldn't be worked out."""
+	if doc.si_street or doc.si_house_number:
+		return (
+			(doc.si_street or "").strip() or None,
+			(doc.si_house_number or "").strip() or None,
+			(doc.si_house_number_addition or "").strip() or None,
+		)
+	line = (doc.address_line1 or "").strip()
+	return (line if line and not re.search(r"\d", line) else None), None, None

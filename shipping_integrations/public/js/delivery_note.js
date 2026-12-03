@@ -9,10 +9,11 @@ frappe.ui.form.on("Delivery Note", {
 		}
 		const name = frm.doc.name;
 		const desk = shipping_integrations.DESK;
+		const is_current = shipping_integrations.refresh_guard(frm);
 		frappe
 			.xcall(`${desk}.get_delivery_note_shipping`, { delivery_note: name })
 			.then((info) => {
-				if (frm.doc.name !== name) {
+				if (frm.doc.name !== name || !is_current()) {
 					return;
 				}
 				const group = __("Shipping");
