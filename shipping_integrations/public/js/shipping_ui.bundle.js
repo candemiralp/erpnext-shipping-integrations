@@ -14,6 +14,15 @@ shipping_integrations.SERVICE_LEVELS = [
 	"INSURED",
 ];
 
+// Call once per form refresh; the returned check is false once a newer refresh has started.
+// Submit refreshes a form twice in a row, and each refresh clears the intro and the buttons
+// before its server calls return. A reply to the older refresh must add nothing, or its
+// intro and buttons show twice.
+shipping_integrations.refresh_guard = function (frm) {
+	const run = (frm.__si_refresh_run = (frm.__si_refresh_run || 0) + 1);
+	return () => frm.__si_refresh_run === run;
+};
+
 // Ask for account, service and boxes, then create, submit and label the Delivery Note's Shipment.
 // `route: false` stays on the current page (the desk report) instead of opening the Shipment.
 shipping_integrations.ship_dialog = function (delivery_note, { route = true, after } = {}) {

@@ -36,9 +36,10 @@ frappe.ui.form.on("Shipment", {
 			return;
 		}
 		const status = frm.doc.si_label_status || "NOT_REQUESTED";
+		const is_current = shipping_integrations.refresh_guard(frm);
 		add_void_buttons(frm, status);
-		add_return_buttons(frm, status);
-		add_return_email_buttons(frm, status);
+		add_return_buttons(frm, status, is_current);
+		add_return_email_buttons(frm, status, is_current);
 		const call = (method, args = {}) =>
 			frappe
 				.xcall(`shipping_integrations.shipping.services.labels.${method}`, {
@@ -108,7 +109,7 @@ function add_tracking(frm) {
 
 const RETURNS = "shipping_integrations.shipping.services.returns";
 
-function add_return_buttons(frm, status) {
+function add_return_buttons(frm, status, is_current) {
 	const shipping_role =
 		frappe.user.has_role("Shipping User") || frappe.user.has_role("Shipping Manager");
 	if (status !== "LABELLED" || frm.doc.si_is_return || !shipping_role) {
@@ -117,7 +118,7 @@ function add_return_buttons(frm, status) {
 	const group = __("Return");
 	frm.add_custom_button(__("Create return"), () => return_dialog(frm), group);
 	frappe.xcall(`${RETURNS}.get_return_state`, { shipment: frm.doc.name }).then((state) => {
-		if (!state.retry) {
+		if (!state.retry || !is_current()) {
 			return;
 		}
 		frm.add_custom_button(
@@ -224,7 +225,7 @@ function register_return_dialog(frm, message, parcels, reason) {
 
 const RETURN_DELIVERY = "shipping_integrations.shipping.services.return_delivery";
 
-function add_return_email_buttons(frm, status) {
+function add_return_email_buttons(frm, status, is_current) {
 	const shipping_role =
 		frappe.user.has_role("Shipping User") || frappe.user.has_role("Shipping Manager");
 	if (status !== "LABELLED" || !frm.doc.si_is_return || !shipping_role) {
@@ -233,6 +234,9 @@ function add_return_email_buttons(frm, status) {
 	frappe
 		.xcall(`${RETURN_DELIVERY}.get_return_email_state`, { shipment: frm.doc.name })
 		.then((state) => {
+			if (!is_current()) {
+				return;
+			}
 			if (state.problem) {
 				frm.dashboard.add_comment(frappe.utils.escape_html(state.problem), "yellow", true);
 				return;

@@ -984,6 +984,14 @@ read. The real responses differ from the docs:
 - Story 10 calls `tracking.ingest(parcel, events, "webhook")`. Story 11 replaces the `emit` no-op.
   Story 14 reports `stalled` parcels.
 
+**Addendum (2026-12-03): code 14 stays EXCEPTION.** About ten days after the label, a parcel PostNL
+never received gets code 14, "pre-alerted, definitely not accepted". On the sandbox every parcel
+gets it, because sandbox parcels are never scanned. The browser walkthrough showed four of them on the
+tracking-problems card. The user chose to keep EXCEPTION over CANCELLED. In production, code 14 means a
+parcel was forgotten or its label was never used, and a person has to act: hand the parcel over, or
+void the label. CANCELLED would end tracking and hide a forgotten parcel. On the sandbox, these
+EXCEPTIONs are expected noise.
+
 ## ADR-015: Tracking webhooks: PostNL Tracking Webhook v1 not available, story 10 paused (story 10, 2026-11-14)
 
 **Context.** Story 10 asks for a carrier-neutral webhook receiver plus a PostNL implementation on

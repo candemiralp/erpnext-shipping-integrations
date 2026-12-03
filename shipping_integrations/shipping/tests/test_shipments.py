@@ -121,6 +121,8 @@ class TestAddressCheck(RequestTestCase):
 		bad = customer_address("_Test NL bad", "Kerkstraat", "1234", "Amsterdam", "Netherlands")
 		result = addresses.check_address(bad)
 		self.assertEqual(len(result["problems"]), 2)
+		# A street name without its number pre-fills the dialog's Street.
+		self.assertEqual((result["street"], result["house_number"]), ("Kerkstraat", None))
 		paris = customer_address("_Test FR", "Rue de Rivoli 10", "75001", "Paris", "France")
 		self.assertEqual(
 			addresses.check_address(paris)["problems"], ["Destination country FR is not supported yet"]
@@ -128,7 +130,9 @@ class TestAddressCheck(RequestTestCase):
 
 	def test_confirm_fixes_an_unsplittable_address(self):
 		bad = customer_address("_Test NL bad", "Kerkstraat 12 3 hoog", "1012LG", "Amsterdam", "Netherlands")
-		self.assertTrue(addresses.check_address(bad)["problems"])
+		result = addresses.check_address(bad)
+		self.assertTrue(result["problems"])
+		self.assertIsNone(result["street"])  # with digits in it, which part is the street is unknown
 		result = addresses.confirm_address(bad, " Kerkstraat ", "12", "3hg")
 		self.assertEqual((result["from_fields"], result["problems"]), (True, []))
 		with self.assertRaisesRegex(frappe.ValidationError, "digits only"):
