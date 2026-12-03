@@ -60,6 +60,13 @@
 			return Object.assign(options, { checkboxColumn: true });
 		},
 
+		// Called after every render, refreshes included. The datatable keeps ticks by row index across a
+		// refresh, so once a row drops out (e.g. Printed under "To do") another note would show as ticked
+		// and a bulk action would act on it. A fresh list always starts with nothing ticked.
+		after_datatable_render(datatable) {
+			datatable.rowmanager.checkAll(false);
+		},
+
 		formatter(value, row, column, data, default_formatter) {
 			value = default_formatter(value, row, column, data);
 			if (!data) {

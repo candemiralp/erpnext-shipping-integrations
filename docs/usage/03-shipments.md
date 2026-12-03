@@ -103,4 +103,5 @@ The default filter **To do** hides *Printed* and *Not required*.
 
 - Row buttons: **Ship**, **Print** and **Open**.
 - Tick rows, then use **Ship selected** (each with its item weight; problems are listed per note),
-  **Print selected** (one PDF for all), or **No shipment needed**.
+  **Print selected** (one PDF for all), or **No shipment needed**. Every refresh, including the one after an
+  action, clears the ticks: tick the rows again for the next action.
