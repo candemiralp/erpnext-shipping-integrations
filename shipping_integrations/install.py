@@ -57,6 +57,9 @@ a {{ carrier }} point.</p>
 
 def before_install():
 	check_conflicting_apps()
+	# Before the DocTypes are synced: install then saves every Single with its defaults, and
+	# Shipping Settings' return_email_template default must link to an existing template.
+	ensure_return_email_template()
 
 
 def after_install():
