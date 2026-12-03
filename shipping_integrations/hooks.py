@@ -1,8 +1,8 @@
 app_name = "shipping_integrations"
 app_title = "Shipping Integrations"
-app_publisher = "Magnatlas"
+app_publisher = "Can Demiralp"
 app_description = "Integrates with major EU carriers"
-app_email = "opensource@candemiralp.com"
+app_email = "github@candemiralp.com"
 app_license = "mit"
 
 # Apps

@@ -7,3 +7,6 @@ node_modules
 __pycache__
 # Build output of `bench build` (bundles get content-hashed names there)
 shipping_integrations/public/dist/
+
+# Story files: the dev environment reads them from here; not published.
+docs/stories/

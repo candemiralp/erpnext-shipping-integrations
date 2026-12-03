@@ -1,4 +1,4 @@
-// Copyright (c) 2026, Magnatlas and contributors
+// Copyright (c) 2026, Can Demiralp and contributors
 // For license information, please see license.txt
 
 // The shipping desk (story 06a): ship, open or print each Delivery Note, or many at once.
