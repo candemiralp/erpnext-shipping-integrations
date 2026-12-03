@@ -407,3 +407,19 @@ class TestTemplateSeed(ReturnEmailTestCase):
 		install.ensure_return_email_template()
 		self.assertEqual(frappe.db.get_value("Email Template", TEMPLATE, "subject"), "Changed by the user")
 		self.assertFalse(frappe.db.get_single_value("Shipping Settings", "return_email_template"))
+
+	def test_fresh_install_can_save_the_settings_defaults(self):
+		# Fresh install: before_install, then Frappe's init_singles saves Shipping Settings with
+		# its defaults, before after_install. The default template must exist by then.
+		frappe.db.delete("Email Template", TEMPLATE)
+		frappe.db.delete("Singles", {"doctype": "Shipping Settings"})
+		frappe.clear_document_cache("Shipping Settings", "Shipping Settings")
+		frappe.db.value_cache.clear()  # the link check reads names through this cache
+
+		install.before_install()
+		doc = frappe.new_doc("Shipping Settings")
+		doc.flags.ignore_mandatory = True
+		doc.flags.ignore_validate = True
+		doc.save()  # as frappe.installer.init_singles does
+
+		self.assertEqual(frappe.db.get_single_value("Shipping Settings", "return_email_template"), TEMPLATE)
