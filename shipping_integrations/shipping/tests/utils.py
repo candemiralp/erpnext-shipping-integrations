@@ -123,6 +123,30 @@ def make_user(email: str, *roles: str) -> str:
 	return email
 
 
+OUTGOING_EMAIL_ACCOUNT = "_Test Shipping Outgoing"
+
+
+def ensure_outgoing_email_account() -> str:
+	"""A default outgoing Email Account, for tests that queue email. A fresh site (CI) has none, and a
+	dev bench may only have `mail_server` in its config. Sending is switched on after insert: on
+	insert Frappe would try to connect to the SMTP server. Tests never send: email is only queued."""
+	if not frappe.db.exists("Email Account", OUTGOING_EMAIL_ACCOUNT):
+		frappe.get_doc(
+			{
+				"doctype": "Email Account",
+				"email_account_name": OUTGOING_EMAIL_ACCOUNT,
+				"email_id": "shipping-tests@example.com",
+				"enable_outgoing": 0,
+				"smtp_server": "localhost",
+				"no_smtp_authentication": 1,
+			}
+		).insert(ignore_permissions=True)
+	frappe.db.set_value(
+		"Email Account", OUTGOING_EMAIL_ACCOUNT, {"enable_outgoing": 1, "default_outgoing": 1}
+	)
+	return OUTGOING_EMAIL_ACCOUNT
+
+
 def set_settings(**values) -> None:
 	settings = frappe.get_single("Shipping Settings")
 	settings.update(values)

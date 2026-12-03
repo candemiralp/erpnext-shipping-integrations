@@ -23,6 +23,7 @@ from shipping_integrations.shipping.tests.test_requests import CARRIERS, Request
 from shipping_integrations.shipping.tests.utils import (
 	carrier_hooks,
 	ensure_customer,
+	ensure_outgoing_email_account,
 	make_account,
 	make_user,
 	set_settings,
@@ -386,6 +387,7 @@ class TestFailures(LabelTestCase):
 		)  # logged once per account per 6h
 
 	def test_entering_unknown_alerts_by_email(self):
+		ensure_outgoing_email_account()
 		SCRIPT.create = [CarrierServerError("500")]
 		name = self.submitted()
 		labels.process_labels(name)
