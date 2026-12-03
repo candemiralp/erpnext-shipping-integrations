@@ -4,11 +4,11 @@ name: CI
 on:
   push:
     branches:
-      - develop
+      - main
   pull_request:
 
 concurrency:
-  group: develop-shipping_integrations-${{ github.event.number }}
+  group: main-shipping_integrations-${{ github.event.number }}
   cancel-in-progress: true
 
 jobs:

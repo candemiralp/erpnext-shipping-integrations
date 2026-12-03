@@ -222,7 +222,7 @@ shipping_carriers = {"dhl": "my_app.carriers.dhl.adapter.DHLAdapter"}
 
 ```bash
 cd $PATH_TO_YOUR_BENCH
-bench get-app $URL_OF_THIS_REPO --branch develop
+bench get-app $URL_OF_THIS_REPO --branch main
 bench --site <site> install-app shipping_integrations
 ```
 
@@ -651,7 +651,7 @@ pre-commit install
 ### CI
 
 - **CI** (`.github/workflows/ci.yml`): builds a Frappe/ERPNext version-15 bench, installs
-  this app and runs the tests on every push to `develop` and on pull requests.
+  this app and runs the tests on every push to `main` and on pull requests.
 - **Linters** (`.github/workflows/linter.yml`): pre-commit, the Frappe semgrep rules and
   pip-audit on pull requests.
 
